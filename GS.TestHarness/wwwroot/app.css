@@ -77,6 +77,9 @@ html, body {
     font: 15px/1.5 var(--font);
     -webkit-font-smoothing: antialiased;
 }
+/* The header's A− / A+ (theme.js): everything measured in rem follows the root's size, and the body follows the root. */
+html { font-size: calc(15px * var(--text-scale, 1)); }
+body { font-size: 1rem; }
 
 a { color: var(--green); text-decoration: none; }
 a:hover { text-decoration: underline; }
@@ -122,7 +125,7 @@ h3 { font-size: 1.1rem; margin: 0 0 .4rem; }
 .workspace { display: flex; flex: 1 1 auto; min-height: 0; }
 /* As wide as the longest server name or address needs (within limits); the hint and the donate link wrap to fit. */
 .sidebar {
-    width: max-content; min-width: 260px; max-width: 400px; flex: none; display: flex; flex-direction: column; min-height: 0; padding: .9rem .75rem .75rem;
+    width: max-content; min-width: 17.35rem; max-width: 26.7rem; flex: none; display: flex; flex-direction: column; min-height: 0; padding: .9rem .75rem .75rem;
     background: var(--panel); border-right: 1px solid var(--line);
 }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -133,7 +136,7 @@ h3 { font-size: 1.1rem; margin: 0 0 .4rem; }
    Folder tabs: the active one is raised onto the panel colour, with a yellow bar along its top, and opens into its
    pages' row beneath (.subnav, the same colour). With no row beneath (Options), it opens into the page instead. */
 .tabs {
-    flex: none; display: flex; align-items: flex-end; gap: .4rem; padding: .65rem 2rem 0;
+    flex: none; display: flex; flex-wrap: wrap; align-items: flex-end; gap: .4rem; padding: .65rem 2rem 0;
     border-bottom: 1px solid var(--line); background: linear-gradient(var(--sky), color-mix(in srgb, var(--panel) 55%, transparent));
 }
 .tab {
@@ -157,7 +160,7 @@ h3 { font-size: 1.1rem; margin: 0 0 .4rem; }
 
 /* ---- The active top tab's pages (Run, Reports, Recommendations): pills on the tab's panel colour ---- */
 .subnav {
-    flex: none; display: flex; align-items: center; gap: .35rem; padding: .5rem 2rem;
+    flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .5rem 2rem;
     background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto;
 }
 .subtab {
@@ -778,8 +781,14 @@ body:has(.print-page) { background: #fff; }
 }
 .theme-switch button:hover { color: var(--text); background: var(--panel-raised); }
 .theme-switch button[aria-pressed="true"] { background: var(--accent); color: var(--green-ink); font-weight: 600; }
-.theme-switch { margin-left: auto; }
-.header-run + .theme-switch, .theme-switch + .help-button { margin-left: 0; }
+.text-size + .theme-switch, .theme-switch + .help-button { margin-left: 0; }
+
+/* Smaller and larger text, beside the theme switch. */
+.text-size { display: inline-flex; margin-left: auto; border: 1px solid var(--line-strong); border-radius: 999px; overflow: hidden; flex: none; }
+.text-size button { border: 0; background: transparent; color: var(--muted); padding: .25rem .65rem; font: inherit; font-size: .8rem; cursor: pointer; }
+.text-size button + button { border-left: 1px solid var(--line-strong); }
+.text-size button:hover { color: var(--text); background: var(--panel-raised); }
+.header-run + .text-size { margin-left: 0; }
 
 /* The user's own theme: seven colours set by wwwroot/theme.js as --c-*; the rest of the palette is worked out from them. */
 :root[data-theme="custom"] {

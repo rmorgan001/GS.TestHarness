@@ -93,4 +93,33 @@
     };
 
     set(get());
+
+    // The size of the text (the header's A− and A+), as a share of the usual size. Remembered by the browser.
+    const SIZE_KEY = 'gsTextSize';
+    const SIZES = [80, 90, 100, 110, 125, 140, 160];
+
+    function textSize() {
+        const size = Number(stored(SIZE_KEY));
+        return SIZES.includes(size) ? size : 100;
+    }
+
+    function resize(size) {
+        if (size === 100) root.style.removeProperty('--text-scale');
+        else root.style.setProperty('--text-scale', size / 100);
+    }
+
+    let current = textSize();
+
+    window.gsTextSize = {
+        step: by => {
+            const next = SIZES[Math.max(0, Math.min(SIZES.length - 1, SIZES.indexOf(current) + by))];
+            try { localStorage.setItem(SIZE_KEY, next); } catch { /* not remembered */ }
+            current = next;
+            resize(next);
+        }
+    };
+
+    resize(current);
+    // Other windows of these pages (the help) follow at once.
+    window.addEventListener('storage', e => { if (e.key === SIZE_KEY) resize(current = textSize()); });
 })();
