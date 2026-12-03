@@ -42,11 +42,12 @@ public static partial class AreaDiagnostics
 
     /// <summary>The diagnoses made here (by their <see cref="Diagnosis.Member"/>); the measurements are <see cref="Diagnostics"/>'.</summary>
     public static readonly IReadOnlySet<string> Areas = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        { Arguments, Preconditions, RateOffsets, ClientConnections, AlpacaRequests, Actions, Discovery, "SlewSettleTime", "AxisRates", "DriverVersion", Registration, NotConnected };
+        { Arguments, Preconditions, RateOffsets, ClientConnections, AlpacaRequests, Actions, Discovery, "SlewSettleTime", "AxisRates", "DriverVersion", Registration, NotConnected, LostConnection, Hangs };
 
     /// <summary>
     /// Whether a diagnosis moves the mount (it needs Move the mount): the measurements, the preconditions, the rate
     /// offsets and the settle time do; the arguments, the connection, AxisRates, DriverVersion and the registration don't.
+    /// A lost connection and hangs depend on the checks they happened in: those are skipped if they'd move the mount.
     /// </summary>
     public static bool MovesMount(string member) => !Areas.Contains(member) || member is Preconditions or RateOffsets or "SlewSettleTime";
 
@@ -65,6 +66,8 @@ public static partial class AreaDiagnostics
             case Actions: await ActionsAsync(ctx, said); break;
             case Discovery: await DiscoveryDiagnosisAsync(ctx, said); break;
             case NotConnected: await NotConnectedAsync(ctx, found, said); break;
+            case LostConnection: await LostConnectionAsync(ctx, found, said); break;
+            case Hangs: await HangsAsync(ctx, said); break;
             case "SlewSettleTime":
                 if (ctx.Options.Tier >= 3) await SettleDeepAsync(ctx, said);
                 else await SettleAsync(ctx, said);

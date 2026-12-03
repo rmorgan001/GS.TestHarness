@@ -463,6 +463,14 @@ public static class TestCatalog
                 "Reads the CLSID's server in both registry views and its AppID, the program's bitness, and creates the driver (without connecting) from a 64-bit and a 32-bit process.",
                 "Fail when a bitness can't create the driver; Warning when both can but one view is still missing (tools that read the registry see none); Info when both views are registered. COM on Windows only." + Review, "Registration", "Harness")
                 with { Tier = 2, FollowsUp = ["Registration.Server.{bitness}"] },
+            E("Diagnose", "Hangs", "Find why a call never answered: whether it hangs again, and where its code can wait for ever.",
+                "Runs the checks in which a call timed out once more, narrowed to those members (their findings aren't kept), and notes any call that doesn't answer within the call timeout. Checks that move the mount need Move the mount.",
+                "Fail naming the members that hung again, with the waits to bound; Info when nothing hung; Skipped when none could be run again; Error if the earlier run doesn't say which calls hung, or the device was lost first." + Review, "Harness")
+                with { Tier = 2, FollowsUp = ["Performance.Hangs"] },
+            E("Diagnose", "LostConnection", "Find which call takes the server down, or stops it answering, and where in its code.",
+                "Runs the checks that were running when the device was lost once more, narrowed to the member in flight (recorded with the loss) and the one checked just before it, or all of them when the earlier report didn't record the call (their findings aren't kept). This can take the server down again, so it runs after the other diagnoses. Checks that move the mount need Move the mount.",
+                "Fail naming the call when the device is lost again (the run then stops); Info when the server keeps answering; Skipped when the checks can't be run; Error if the earlier run doesn't name checks that can be run again." + Review, "Harness")
+                with { Tier = 2, FollowsUp = ["{group}.CommunicationLost"] },
         ]);
         list.AddRange(
         [

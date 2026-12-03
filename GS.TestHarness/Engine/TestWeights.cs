@@ -103,6 +103,8 @@ public static class TestWeights
         ["Disconnected.Disconnect"] = 7,
         ["Disconnected.Disconnect.WhenDisconnected"] = 5,
         ["Performance.Hangs"] = 7,
+        ["Diagnose.Hangs"] = 7,
+        ["Diagnose.LostConnection"] = 10,
     };
 
     /// <summary>A kind of test, by its key, for the ones <see cref="ByKey"/> doesn't name; the first that fits is used.</summary>
