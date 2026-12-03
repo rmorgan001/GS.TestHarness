@@ -29,6 +29,18 @@ public sealed class PerformanceChecks : ICheckGroup
     /// <summary>A property read slower than this is flagged: clients poll properties several times a second.</summary>
     public const double SlowReadMs = 1000;
 
+    /// <summary>
+    /// Whether a finding is of a call that never answered (the harness gave up waiting): a hang, whatever the call. Not UDP
+    /// discovery: a discovery request nobody answers is a missing reply (the Discovery checks report it), not a call that
+    /// hung. Nor the summaries and diagnoses that talk about hangs.
+    /// </summary>
+    public static bool IsHang(CheckResult r)
+        => r.Group is not ("Performance" or "Diagnose")
+           && !r.Id.StartsWith("Protocol.Discovery", StringComparison.Ordinal)
+           && (r.Actual?.Contains("no answer within", StringComparison.OrdinalIgnoreCase) == true
+               || r.Message.Contains("did not answer", StringComparison.OrdinalIgnoreCase)
+               || r.Message.Contains("no answer", StringComparison.OrdinalIgnoreCase));
+
     public Task RunAsync(CheckContext ctx)
     {
         var results = ctx.Results;
@@ -53,12 +65,7 @@ public sealed class PerformanceChecks : ICheckGroup
                 sourceMember: slow.FirstOrDefault()?.Member);
         }
 
-        // Calls that never answered (the harness gave up waiting): a hang, whatever the call. Not UDP discovery: a
-        // discovery request nobody answers is a missing reply (the Discovery checks report it), not a call that hung.
-        var hung = results.Where(r => !r.Id.StartsWith("Protocol.Discovery", StringComparison.Ordinal)
-                                      && (r.Actual?.Contains("no answer within", StringComparison.OrdinalIgnoreCase) == true
-                                          || r.Message.Contains("did not answer", StringComparison.OrdinalIgnoreCase)
-                                          || r.Message.Contains("no answer", StringComparison.OrdinalIgnoreCase))).ToList();
+        var hung = results.Where(IsHang).ToList();
         ctx.Report("Hangs", "all members", hung.Count == 0 ? Outcome.Pass : Outcome.Fail,
             hung.Count == 0 ? "No call hung: every one answered or failed within the call timeout."
                 : $"{hung.Count} call(s) never answered within {ctx.Options.CallTimeoutSeconds} s.",

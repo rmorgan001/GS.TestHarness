@@ -69,7 +69,8 @@ rate, or time lost per pulse) and recommends where to check GSServer's code, for
 by **Mount**. A conformance run's other problems have tier 2 diagnoses too (`Engine/Checks/AreaDiagnostics.cs`): invalid
 arguments (axes, directions, coordinates and settings out of range, and HTTP 400 from the Alpaca server), preconditions
 (tracking off, during a slew), rate offsets at tracking rates other than sidereal (still applied, or only read wrong),
-members answering while disconnected, SlewSettleTime, AxisRates, DriverVersion and the COM registration. Each tests
+members answering while disconnected, SlewSettleTime, AxisRates, DriverVersion, the COM registration, and a lost
+connection or hung call (the checks involved are run again, which can take the server down again). Each tests
 around the problem and, with the server's source set, reviews its code (guards called, lines commented out, where a
 setting is used) to name the core issue and the change. The source is only reviewed when it is the server answering's:
 an Alpaca server whose name (from the management API) isn't in the source gets no code review and no file names. The

@@ -173,7 +173,11 @@ public static class Tiers
         new(2, "DriverVersion", ["Diagnose.DriverVersion"],
             "DriverVersion against DriverInfo and the driver program's own version: where the version comes from, and the code that formats it."),
         new(2, AreaDiagnostics.Registration, ["Diagnose.Registration"],
-            "The COM server's registration in both registry views, the program's bitness, and starting the driver from a 64-bit and a 32-bit process: whether clients are really affected; the registration code reviewed.", AnyMember: true)
+            "The COM server's registration in both registry views, the program's bitness, and starting the driver from a 64-bit and a 32-bit process: whether clients are really affected; the registration code reviewed.", AnyMember: true),
+        new(2, AreaDiagnostics.Hangs, ["Diagnose.Hangs"],
+            "The checks in which a call never answered, run again for those members: whether it hangs again, and the waits and loops in the members' code.", AnyMember: true),
+        new(2, AreaDiagnostics.LostConnection, ["Diagnose.LostConnection"],
+            "The checks that were running when the device was lost, run again (for the member in flight and the one before it, when recorded): whether the server goes again, at which call, and what in the code could end it.", AnyMember: true)
     ];
 
     public static string Name(int tier) => tier switch

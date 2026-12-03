@@ -343,6 +343,10 @@
                     commented out, where a setting is used. The finding names the core issue and the change to make. The
                     measurements (rate offsets, pulse guiding), the preconditions and the settle time move the mount, so they
                     need <strong>Move the mount</strong>; the others run without it.</p>
+                <p>For a <strong>lost connection</strong> or a call that <strong>hung</strong>, tier 2 runs the checks involved again
+                    for those members, to see whether it happens again and at which call. This can take the server down again, and
+                    needs <strong>Move the mount</strong> if those checks move it. Tiers don't start by themselves after a lost
+                    connection: restart the server first.</p>
                 <p>Each diagnosis and the checks it follows up:</p>
                 <table>
                     <thead><tr><th>Tier</th><th>Member</th><th>Tests</th><th>Follows up</th><th>What it measures</th></tr></thead>
