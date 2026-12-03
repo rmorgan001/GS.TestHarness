@@ -68,6 +68,9 @@ public enum Defect
     /// <summary>The driver's server program dies at the first asynchronous slew: every call after it fails as COM does.</summary>
     ServerDiesAtFirstSlew,
 
+    /// <summary>Action with a name it doesn't know takes 3 s to answer.</summary>
+    UnknownActionHangs,
+
     // For the ConformU diagnoses (ConformUDiagnosticsTests).
 
     /// <summary>RightAscension and Declination are cached, refreshed every 300 ms (as GSServer's DisplayInterval).</summary>
@@ -318,9 +321,13 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4
     public string Name => "Fake GEM";
     public IList<string> SupportedActions => Has(Defect.ActionWrongError) ? ["SLEWTOHA"] : [];
 
-    public string Action(string actionName, string actionParameters) => Has(Defect.ActionWrongError)
-        ? throw new ASCOM.InvalidOperationException($"Command: '{actionName}' is not recognised by the Scope Simulator .NET driver.")
-        : throw new ActionNotImplementedException(actionName);
+    public string Action(string actionName, string actionParameters)
+    {
+        if (Has(Defect.UnknownActionHangs)) Thread.Sleep(3000);
+        if (Has(Defect.ActionWrongError))
+            throw new ASCOM.InvalidOperationException($"Command: '{actionName}' is not recognised by the Scope Simulator .NET driver.");
+        throw new ActionNotImplementedException(actionName);
+    }
     public void CommandBlind(string command, bool raw = false) => throw new MethodNotImplementedException("CommandBlind");
     public bool CommandBool(string command, bool raw = false) => throw new MethodNotImplementedException("CommandBool");
     public string CommandString(string command, bool raw = false) => throw new MethodNotImplementedException("CommandString");

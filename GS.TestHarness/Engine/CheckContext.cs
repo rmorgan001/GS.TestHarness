@@ -84,7 +84,7 @@ public sealed class CheckContext(
 
     public ITelescopeSession Session { get; } = session;
     public TestTarget Target { get; } = target;
-    public RunOptions Options { get; } = options;
+    public RunOptions Options { get; private set; } = options;
     /// <summary>
     /// Where to find the server's code: finds nothing when another server is answering (<see cref="OtherServer"/>), so
     /// no finding points to, or quotes, code that isn't the server under test.
@@ -159,9 +159,10 @@ public sealed class CheckContext(
         if (_restoring == 0) Token.ThrowIfCancellationRequested();
         if (Lost is not null) throw Lost;
         var watch = Stopwatch.StartNew();
+        string? made = null;
         try
         {
-            var value = await Session.RunAsync(call, timeout ?? CallTimeout);
+            var value = await Session.RunAsync(t => call(CallRecorder.Wrap(t, m => made = m)), timeout ?? CallTimeout);
             _timeoutsInARow = 0;
             return new Call<T>(value, null, watch.Elapsed.TotalMilliseconds);
         }
@@ -177,6 +178,7 @@ public sealed class CheckContext(
                 Lost = new CommunicationLostException(Group,
                     timedOut ? $"{_timeoutsInARow} calls in a row got no answer, and the device no longer answers at all."
                         : "The device can no longer be reached.",
+                    (made is null ? "" : $"Call: {made}\n") +
                     $"Last call: {AscomError.Describe(error)}\nCheck call (Connected): {AscomError.Describe(probeError)}");
                 throw Lost;
             }
@@ -185,6 +187,38 @@ public sealed class CheckContext(
     }
 
     private int _restoring;
+
+    /// <summary>Where findings go while checks are being run again (<see cref="ReplayAsync"/>), instead of into the run.</summary>
+    private List<CheckResult>? _replayed;
+
+    /// <summary>
+    /// Runs a group's checks again for a diagnosis, narrowed to <paramref name="members"/> (null: all of it). Their findings
+    /// are returned, not added to the run. A device lost on the way is returned too: the caller reports it, then throws it.
+    /// </summary>
+    public async Task<(IReadOnlyList<CheckResult> Found, CommunicationLostException? Lost, string? Skipped)> ReplayAsync(
+        ICheckGroup group, IReadOnlyList<string>? members)
+    {
+        if (!Options.AllowMotion && MotionGate.MovingGroups.Contains(group.Name))
+            return ([], null, "they move the mount: turn on Move the mount under Options");
+        var (options, name, found) = (Options, Group, new List<CheckResult>());
+        Options = options with { Members = members };
+        Group = group.Name;
+        _replayed = found;
+        try
+        {
+            if (group.SkipReason(this) is { } reason) return (found, null, reason);
+            await group.RunAsync(this);
+            return (found, null, null);
+        }
+        catch (CommunicationLostException ex)
+        {
+            return (found, ex, null);
+        }
+        finally
+        {
+            (Options, Group, _replayed) = (options, name, null);
+        }
+    }
 
     /// <summary>
     /// Puts the mount back as a group found it, even after Stop: while the returned scope is open, calls and waits
@@ -279,7 +313,8 @@ public sealed class CheckContext(
         };
         // The weight in force now is the one this run used: kept with the finding.
         result = result with { Weight = TestWeights.Of(result) };
-        if (Keeps(result)) report(result);
+        if (_replayed is not null) _replayed.Add(result);
+        else if (Keeps(result)) report(result);
     }
 
     private static bool IsInterfaceMember(string member) => member.Length > 0 && char.IsUpper(member[0]) && member.All(char.IsLetterOrDigit);
