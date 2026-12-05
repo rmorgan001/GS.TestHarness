@@ -16,6 +16,7 @@
 
 using System.Diagnostics;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -405,17 +406,18 @@ public sealed class ProtocolChecks : ICheckGroup
         }
     }
 
-    /// <summary>Discovery by broadcast (IPv4) and by the IPv6 multicast group, as clients on the network send it.</summary>
+    /// <summary>Discovery by each IPv4 subnet broadcast and IPv6 multicast interface, as clients on the network send it.</summary>
     private static async Task DiscoveryWideAsync(CheckContext ctx)
     {
-        async Task<List<string>> AskAsync(IPEndPoint to, AddressFamily family, bool broadcast)
+        const int discoveryPort = 32227;
+        var request = Encoding.ASCII.GetBytes("alpacadiscovery1");
+        var networkIssues = new List<string>();
+
+        async Task<List<string>> CollectAsync(UdpClient udp, string label)
         {
             var replies = new List<string>();
             try
             {
-                using var udp = new UdpClient(family) { EnableBroadcast = broadcast };
-                if (family == AddressFamily.InterNetworkV6) udp.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, 0));
-                await udp.SendAsync(Encoding.ASCII.GetBytes("alpacadiscovery1"), to, ctx.Token);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ctx.Token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(2));
                 while (true)
@@ -425,25 +427,176 @@ public sealed class ProtocolChecks : ICheckGroup
                 }
             }
             catch (OperationCanceledException) when (!ctx.Token.IsCancellationRequested) { }
-            catch (SocketException) { }
+            catch (SocketException ex) { networkIssues.Add($"{label} receive failed: {ex.Message}"); }
             return replies;
         }
+
+        async Task<List<string>> AskIPv4Async(IReadOnlyList<IPAddress> broadcasts)
+        {
+            try
+            {
+                using var udp = new UdpClient(AddressFamily.InterNetwork) { EnableBroadcast = true };
+                foreach (var broadcast in broadcasts)
+                {
+                    try
+                    {
+                        await udp.SendAsync(request, new IPEndPoint(broadcast, discoveryPort), ctx.Token);
+                    }
+                    catch (SocketException ex)
+                    {
+                        networkIssues.Add($"IPv4 broadcast to {broadcast} failed: {ex.Message}");
+                    }
+                }
+                return await CollectAsync(udp, "IPv4 discovery");
+            }
+            catch (SocketException ex)
+            {
+                networkIssues.Add($"IPv4 discovery socket failed: {ex.Message}");
+                return [];
+            }
+        }
+
+        async Task<List<string>> AskIPv6Async(IReadOnlyList<DiscoveryInterface> interfaces)
+        {
+            if (interfaces.Count == 0) return [];
+            try
+            {
+                using var udp = new UdpClient(AddressFamily.InterNetworkV6);
+                udp.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, 0));
+                foreach (var networkInterface in interfaces)
+                {
+                    try
+                    {
+                        udp.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.MulticastInterface, networkInterface.Index);
+                        var group = ScopedIPv6MulticastAddress(IPAddress.Parse("ff12::a1:9aca"), networkInterface.Index);
+                        await udp.SendAsync(request, new IPEndPoint(group, discoveryPort), ctx.Token);
+                    }
+                    catch (SocketException ex)
+                    {
+                        networkIssues.Add($"IPv6 multicast on {networkInterface.Name} failed: {ex.Message}");
+                    }
+                }
+                return await CollectAsync(udp, "IPv6 discovery");
+            }
+            catch (SocketException ex)
+            {
+                networkIssues.Add($"IPv6 discovery socket failed: {ex.Message}");
+                return [];
+            }
+        }
+
         bool Ours(string reply) => reply.Contains($"\"AlpacaPort\":{ctx.Target.Port}") || reply.Contains($"\"AlpacaPort\": {ctx.Target.Port}");
 
-        var v4 = await AskAsync(new IPEndPoint(IPAddress.Broadcast, 32227), AddressFamily.InterNetwork, true);
-        ctx.Report("Discovery.Broadcast", "UDP discovery", v4.Any(Ours) ? Outcome.Pass : Outcome.Warning,
-            v4.Any(Ours) ? $"Broadcast discovery found this server ({v4.Count} repl{(v4.Count == 1 ? "y" : "ies")} in all)."
-                : $"Broadcast discovery got {v4.Count} repl{(v4.Count == 1 ? "y" : "ies")}, none with port {ctx.Target.Port}.",
-            actual: string.Join(" ", v4.Take(5)), reference: ApiReference,
+        var v4Broadcasts = IPv4BroadcastAddresses(networkIssues);
+        var v4 = await AskIPv4Async(v4Broadcasts);
+        var v4Found = v4.Any(Ours);
+        ctx.Report("Discovery.Broadcast", "UDP discovery", v4Found ? Outcome.Pass : Outcome.Warning,
+            v4Found ? $"Broadcast discovery found this server ({v4.Count} repl{(v4.Count == 1 ? "y" : "ies")} in all)."
+                : v4.Count == 0 ? $"No replies to IPv4 discovery broadcasts on UDP {discoveryPort}; expected AlpacaPort {ctx.Target.Port}."
+                : $"IPv4 discovery got {v4.Count} replies, none advertising AlpacaPort {ctx.Target.Port}.",
+            actual: $"Broadcasts: {string.Join(", ", v4Broadcasts)}. Replies: {string.Join(" ", v4.Take(5))}" + FormatNetworkIssues(networkIssues),
+            reference: ApiReference,
             fix: "Clients find servers by broadcasting \"alpacadiscovery1\" to UDP 32227: listen on all addresses (not just " +
                  "localhost) and let UDP 32227 through the firewall.",
             sourcePatterns: ["alpacadiscovery", "32227"]);
 
-        var v6 = await AskAsync(new IPEndPoint(IPAddress.Parse("ff12::a1:9aca"), 32227), AddressFamily.InterNetworkV6, false);
-        ctx.Report("Discovery.IPv6", "UDP discovery", v6.Any(Ours) ? Outcome.Pass : Outcome.Info,
-            v6.Any(Ours) ? "IPv6 discovery (multicast ff12::a1:9aca) found this server." : "No answer to IPv6 discovery (multicast ff12::a1:9aca).",
-            actual: string.Join(" ", v6.Take(5)), reference: ApiReference);
+        networkIssues.Clear();
+        var v6Interfaces = IPv6MulticastInterfaces(networkIssues);
+        var v6 = await AskIPv6Async(v6Interfaces);
+        var v6Found = v6.Any(Ours);
+        ctx.Report("Discovery.IPv6", "UDP discovery", v6Found ? Outcome.Pass : Outcome.Info,
+            v6Found ? "IPv6 discovery (multicast ff12::a1:9aca) found this server."
+                : v6Interfaces.Count == 0 ? "No multicast-capable IPv6 interfaces were available to probe."
+                : "No answer to IPv6 discovery (multicast ff12::a1:9aca).",
+            actual: $"Interfaces: {string.Join(", ", v6Interfaces.Select(i => $"{i.Name} (index {i.Index})"))}. Replies: {string.Join(" ", v6.Take(5))}" + FormatNetworkIssues(networkIssues),
+            reference: ApiReference);
     }
+
+    private sealed record DiscoveryInterface(string Name, int Index);
+
+    private static List<IPAddress> IPv4BroadcastAddresses(List<string> issues)
+    {
+        var broadcasts = new HashSet<IPAddress>();
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up || !nic.Supports(NetworkInterfaceComponent.IPv4)) continue;
+                try
+                {
+                    foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
+                    {
+                        if (unicast.Address.AddressFamily != AddressFamily.InterNetwork || unicast.IPv4Mask is null ||
+                            unicast.IPv4Mask.Equals(IPAddress.Parse("255.255.255.255"))) continue;
+                        broadcasts.Add(DirectedBroadcastAddress(unicast.Address, unicast.IPv4Mask));
+                    }
+                }
+                catch (NetworkInformationException ex)
+                {
+                    issues.Add($"Couldn't inspect IPv4 addresses on {nic.Name}: {ex.Message}");
+                }
+            }
+        }
+        catch (NetworkInformationException ex)
+        {
+            issues.Add($"Couldn't enumerate IPv4 interfaces: {ex.Message}");
+        }
+
+        broadcasts.Add(IPAddress.Broadcast);
+        return [.. broadcasts];
+    }
+
+    private static List<DiscoveryInterface> IPv6MulticastInterfaces(List<string> issues)
+    {
+        var interfaces = new List<DiscoveryInterface>();
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up || !nic.Supports(NetworkInterfaceComponent.IPv6) || !nic.SupportsMulticast) continue;
+                try
+                {
+                    var properties = nic.GetIPProperties();
+                    var ipv6 = properties.GetIPv6Properties();
+                    if (ipv6 is null || ipv6.Index <= 0 || !properties.UnicastAddresses.Any(u => u.Address.AddressFamily == AddressFamily.InterNetworkV6)) continue;
+                    interfaces.Add(new DiscoveryInterface(nic.Name, ipv6.Index));
+                }
+                catch (NetworkInformationException ex)
+                {
+                    issues.Add($"Couldn't inspect IPv6 interface {nic.Name}: {ex.Message}");
+                }
+            }
+        }
+        catch (NetworkInformationException ex)
+        {
+            issues.Add($"Couldn't enumerate IPv6 interfaces: {ex.Message}");
+        }
+        return [.. interfaces.DistinctBy(i => i.Index)];
+    }
+
+    internal static IPAddress DirectedBroadcastAddress(IPAddress address, IPAddress mask)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        ArgumentNullException.ThrowIfNull(mask);
+        if (address.AddressFamily != AddressFamily.InterNetwork || mask.AddressFamily != AddressFamily.InterNetwork)
+            throw new ArgumentException("An IPv4 address and mask are required.");
+        var addressBytes = address.GetAddressBytes();
+        var maskBytes = mask.GetAddressBytes();
+        var broadcastBytes = new byte[addressBytes.Length];
+        for (var i = 0; i < broadcastBytes.Length; i++) broadcastBytes[i] = (byte)(addressBytes[i] | ~maskBytes[i]);
+        return new IPAddress(broadcastBytes);
+    }
+
+    internal static IPAddress ScopedIPv6MulticastAddress(IPAddress group, long interfaceIndex)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        if (!group.IsIPv6Multicast) throw new ArgumentException("An IPv6 multicast group is required.", nameof(group));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(interfaceIndex);
+        return new IPAddress(group.GetAddressBytes(), interfaceIndex);
+    }
+
+    private static string FormatNetworkIssues(IReadOnlyList<string> issues)
+        => issues.Count == 0 ? string.Empty : $" Network issues: {string.Join("; ", issues)}";
 
     private static async Task DiscoveryAsync(CheckContext ctx)
     {
