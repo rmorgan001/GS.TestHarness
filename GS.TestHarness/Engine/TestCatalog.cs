@@ -183,8 +183,8 @@ public static class TestCatalog
             E("Protocol", "UTCDate.Format", "UTCDate is ISO 8601 with a Z suffix.", "GET utcdate and inspects the string.", "Fail without the Z or if it doesn't parse.", "Alpaca"),
             E("Protocol", "Setup.{page}", "Alpaca servers provide HTML setup pages.", "GET /setup and /setup/v1/telescope/{n}/setup.", "Warning if a page is missing.", "AlpacaRef"),
             E("Protocol", "Discovery", "Clients find the server by discovery.", "Summary of the discovery checks.", "As the discovery checks below.", "AlpacaRef"),
-            E("Protocol", "Discovery.Broadcast", "The server answers IPv4 discovery.", "Broadcasts \"alpacadiscovery1\" on UDP 32227.", "Fail unless a reply gives this server's port.", "AlpacaRef"),
-            E("Protocol", "Discovery.IPv6", "The server answers IPv6 discovery.", "Sends to the ff12::00a1:9aca multicast group.", "Info when there's no reply (IPv6 discovery is less common).", "AlpacaRef"),
+            E("Protocol", "Discovery.Broadcast", "The server answers IPv4 discovery.", "Broadcasts \"alpacadiscovery1\" on each active IPv4 subnet and to 255.255.255.255 on UDP 32227.", "Fail unless a reply gives this server's port.", "AlpacaRef"),
+            E("Protocol", "Discovery.IPv6", "The server answers IPv6 discovery.", "Sends to ff12::a1:9aca on each multicast-capable IPv6 interface.", "Info when there's no reply (IPv6 discovery is less common).", "AlpacaRef"),
 
             // ---------- Common ----------
             E("Common", "SupportedActions.Read", "SupportedActions is mandatory and a clean list.", "Reads SupportedActions.", "Fail on an error, null, or an empty name.", "V4", "ConformU"),
