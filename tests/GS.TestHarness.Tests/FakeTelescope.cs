@@ -107,6 +107,15 @@ public enum Defect
 
     /// <summary>Disconnect() returns without error but leaves the client connected (ConformU: "Connected Get returned True").</summary>
     ConnectedAfterDisconnect,
+
+    /// <summary>As GS Server: DeviceState's RightAscension and Declination are always the equinox of date (JNOW), not in the J2000 setting the properties respect.</summary>
+    DeviceStateAlwaysJnow,
+
+    /// <summary>A Disconnect from a client that holds no connection (never connected, or already disconnected) removes another client's.</summary>
+    UnbalancedDisconnectDropsOthers,
+
+    /// <summary>A client's object being released without Disconnect disconnects every client.</summary>
+    ReleaseDropsAll,
     DisconnectThrows,
     ConnectingNeverFinishes,
 
@@ -173,7 +182,7 @@ public enum Defect
 /// An in-memory German equatorial mount that follows ITelescopeV4 as the harness expects, unless given
 /// <see cref="Defect"/>s. Slews, parks and homes take a moment, so the asynchronous behaviour is real.
 /// </summary>
-public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4
+public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4, IClientAware
 {
     private readonly HashSet<Defect> _defects = [.. defects];
     private readonly object _gate = new();
@@ -311,7 +320,23 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4
         lock (_clients)
         {
             if (Has(Defect.ClientDisconnectDropsAll)) _clients.Clear();
-            else if (!Has(Defect.ConnectedAfterDisconnect)) _clients.Remove(Client);
+            else if (!Has(Defect.ConnectedAfterDisconnect))
+            {
+                // A bare counter: a Disconnect from a client that holds no connection takes someone else's.
+                if (!_clients.Remove(Client) && Has(Defect.UnbalancedDisconnectDropsOthers) && _clients.Count > 0)
+                    _clients.Remove(_clients.First());
+            }
+        }
+    }
+
+    /// <summary>A client's object was released (a COM server sees this); its connection goes with it.</summary>
+    void IClientAware.ClientReleased(int clientId)
+    {
+        if (Has(Defect.ConnectedAfterDisconnect)) return; // this driver keeps its clients connected whatever happens
+        lock (_clients)
+        {
+            if (Has(Defect.ReleaseDropsAll)) _clients.Clear();
+            else _clients.Remove(clientId);
         }
     }
     public string Description => "Fake GEM for the GS.TestHarness tests";
@@ -338,10 +363,12 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4
         get
         {
             NeedConnected();
+            // DeviceStateAlwaysJnow: the equinox of date whatever the setting (the properties respect it).
+            var (stateRa, stateDec) = Has(Defect.DeviceStateAlwaysJnow) ? ReportedJnow() : (RightAscension, Declination);
             var list = new List<StateValue>
             {
                 new("Altitude", Altitude), new("AtHome", AtHome), new("AtPark", AtPark), new("Azimuth", Azimuth),
-                new("Declination", Declination), new("IsPulseGuiding", IsPulseGuiding), new("RightAscension", RightAscension),
+                new("Declination", stateDec), new("IsPulseGuiding", IsPulseGuiding), new("RightAscension", stateRa),
                 new("SideOfPier", SideOfPier), new("SiderealTime", SiderealTime), new("Slewing", Slewing),
                 new("UTCDate", UTCDate), new("TimeStamp", DateTime.UtcNow)
             };
@@ -445,10 +472,20 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4
 
     private (double Ra, double Dec) Reported()
     {
+        var (ra, dec) = ReportedJnow();
+        return CoordinateSystem == EquatorialCoordinateType.J2000 ? Epoch.ToJ2000(ra, dec, DateTime.UtcNow) : (ra, dec);
+    }
+
+    /// <summary>The position in the equinox of date, whatever the coordinate system the properties are set to.</summary>
+    private (double Ra, double Dec) ReportedJnow()
+    {
         var (ra, dec) = ReportedRaw();
         var left = (_correctUntil - DateTime.UtcNow).TotalSeconds;
         return left > 0 ? (ra, dec + 0.9 / 3600 * left / CorrectionSeconds) : (ra, dec);
     }
+
+    /// <summary>The coordinate system the RA and Dec properties report in (the driver's setting): Topocentric or J2000.</summary>
+    public EquatorialCoordinateType CoordinateSystem { get; init; } = EquatorialCoordinateType.Topocentric;
 
     private (double Ra, double Dec) ReportedRaw()
     {
@@ -540,7 +577,7 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4
         SetPos(ra, dec);
     }
     public double SiderealTime { get { NeedConnected(); return Lst; } }
-    public EquatorialCoordinateType EquatorialSystem { get { NeedConnected(); return EquatorialCoordinateType.Topocentric; } }
+    public EquatorialCoordinateType EquatorialSystem { get { NeedConnected(); return CoordinateSystem; } }
     public bool Slewing
     {
         get
