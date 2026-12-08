@@ -365,5 +365,16 @@ public sealed class DirectSession(ITelescopeV4 telescope, int clientId = 0) : IT
             return call(telescope);
         }, timeout);
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public ValueTask DisposeAsync()
+    {
+        // As a COM server learns that a client's object was released.
+        (telescope as IClientAware)?.ClientReleased(clientId);
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>An in-process object that wants to know when a <see cref="DirectSession"/> client lets go of it.</summary>
+public interface IClientAware
+{
+    void ClientReleased(int clientId);
 }
