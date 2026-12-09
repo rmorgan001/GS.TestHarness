@@ -195,6 +195,7 @@ public static class TestCatalog
             E("Common", "DeviceState.Duplicates", "Each property appears once.", "Groups the entries by name.", "Fail for a name listed twice.", "V4", "ConformU"),
             E("Common", "DeviceState.TimeStamp", "DeviceState says when it was read.", "Looks for a TimeStamp entry.", "Warning if missing.", "V4"),
             E("Common", "DeviceState.Contents", "Every operational property the device implements is there.", "Compares the entries with Altitude, AtHome, AtPark, Azimuth, Declination, IsPulseGuiding, RightAscension, SideOfPier, SiderealTime, Slewing, Tracking, UTCDate (those that read).", "Fail for a missing one.", "V4", "ConformU"),
+            E("Common", "DeviceState.Epoch", "DeviceState's RightAscension and Declination are in the same coordinate system (EquatorialSystem: topocentric or J2000) as the properties.", "Compares them with the properties; if they differ, whether they match the other system (precessed to or from J2000). Run once per driver setting to cover both.", "Fail when DeviceState's coordinates are in another system; Info when the two systems coincide at the current position.", "V4"),
             E("Common", "DeviceState.Values", "DeviceState agrees with the individual properties.", "Compares Tracking, AtPark, AtHome, Declination, RightAscension and SiderealTime with reads made just after.", "Fail on a mismatch beyond the time between reads.", "V4"),
 
             // ---------- Capabilities ----------
@@ -359,6 +360,10 @@ public static class TestCatalog
             E("Clients", "OneDisconnects", "One client disconnecting mustn't cut off another.", "Clients B and C connect; B disconnects.", "Fail unless C (and the run's own client) is still connected and answering.", "V4", "Harness"),
             E("Clients", "ParallelReads", "Several clients can read at once.", "Four clients read the same properties at the same time.", "Fail on an error, a slow answer, or clients that disagree.", "Harness"),
             E("Clients", "ConnectCycles", "Quick connect/disconnect cycles leave no trouble.", "Ten connect/disconnect cycles from another client.", "Fail on an error or Connected not true after each connect.", "Harness"),
+            E("Clients", "DisconnectNeverConnected", "A Disconnect from a client that never connected mustn't cut off another client.", "A client that never connected calls Disconnect.", "Fail unless the run's own client is still connected and answering.", "Harness"),
+            E("Clients", "DisconnectTwice", "A client disconnecting twice mustn't cut off another client.", "A client connects, then calls Disconnect twice.", "Fail unless the run's own client is still connected and answering.", "Harness"),
+            E("Clients", "ConnectedMeansAnswers", "A client that reads Connected true must have its calls answered, without having to set Connected = true first.", "A new client that never connects reads Connected; if true, reads RightAscension (and tries Connected = true if refused).", "Fail when Connected reads true but the call is refused; Info when it reads false.", "Harness"),
+            E("Clients", "ReleaseWithoutDisconnect", "A client letting go of the driver without Disconnect mustn't cut off another client.", "A client connects and is released without calling Disconnect.", "Fail unless the run's own client is still connected and answering.", "Harness"),
 
             // ---------- Registration (COM) ----------
             E("Registration", "Profile", "The driver is in the ASCOM Profile (what the Chooser lists).", "Reads the registry's ASCOM Profile telescope entry.", "Fail if missing.", "Registration"),

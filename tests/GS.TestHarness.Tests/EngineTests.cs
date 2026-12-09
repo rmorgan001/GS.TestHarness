@@ -15,6 +15,7 @@
  */
 
 using System.Runtime.InteropServices;
+using ASCOM.Common.DeviceInterfaces;
 using GS.TestHarness.Engine;
 using Xunit.Abstractions;
 
@@ -306,4 +307,59 @@ public class MotionDefectTests(ITestOutputHelper output)
     public Task A_client_disconnecting_others_is_caught()
         => new EngineTests(output).DefectAsync(Defect.ClientDisconnectDropsAll, "Clients.OneDisconnects", Outcome.Fail,
             EngineTests.WithExtended with { AllowMotion = false });
+
+    [Fact]
+    public async Task A_disconnect_from_a_client_that_never_connected_is_caught()
+    {
+        await new EngineTests(output).DefectAsync(Defect.UnbalancedDisconnectDropsOthers, "Clients.DisconnectNeverConnected", Outcome.Fail,
+            EngineTests.WithExtended with { AllowMotion = false });
+    }
+
+    [Fact]
+    public async Task A_second_disconnect_from_one_client_is_caught()
+    {
+        await new EngineTests(output).DefectAsync(Defect.UnbalancedDisconnectDropsOthers, "Clients.DisconnectTwice", Outcome.Fail,
+            EngineTests.WithExtended with { AllowMotion = false });
+    }
+
+    [Theory]
+    [InlineData(EquatorialCoordinateType.J2000, true, Outcome.Fail)]       // GS Server: DeviceState is always JNOW, the properties follow the setting
+    [InlineData(EquatorialCoordinateType.J2000, false, Outcome.Pass)]
+    [InlineData(EquatorialCoordinateType.Topocentric, false, Outcome.Pass)]
+    [InlineData(EquatorialCoordinateType.Topocentric, true, Outcome.Pass)] // JNOW setting: always-JNOW is right, so it can't be seen
+    public async Task DeviceState_coordinates_are_checked_against_the_epoch_the_properties_use(EquatorialCoordinateType system, bool alwaysJnow, Outcome expected)
+    {
+        var fake = new FakeTelescope(alwaysJnow ? [Defect.DeviceStateAlwaysJnow] : []) { CoordinateSystem = system };
+        var report = await EngineTests.RunAsync(fake, EngineTests.Everything with { AllowMotion = false, Groups = ["Connection", "Common"] });
+        var finding = Assert.Single(report.Results, r => r.Id == "Common.DeviceState.Epoch");
+        Assert.Equal(expected, finding.Outcome);
+        if (expected == Outcome.Fail)
+        {
+            Assert.Contains("equinox of date", finding.Message);
+            Assert.False(string.IsNullOrWhiteSpace(finding.Fix));
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true, Outcome.Fail)]   // Connected true, but refused until Connected = true is set
+    [InlineData(true, false, Outcome.Pass)]  // Connected true and answers
+    [InlineData(false, false, Outcome.Info)] // Connected false for a client that hasn't connected
+    public async Task A_client_reading_Connected_true_must_be_answered(bool shared, bool refuses, Outcome expected)
+    {
+        var defects = new List<Defect>();
+        if (shared) defects.Add(Defect.ConnectedSharedByClients);
+        if (refuses) defects.Add(Defect.RefusesUnconnectedClient);
+        var report = await EngineTests.RunAsync(new FakeTelescope([.. defects]),
+            EngineTests.WithExtended with { AllowMotion = false, Groups = ["Connection", "Clients"] });
+        var finding = Assert.Single(report.Results, r => r.Id == "Clients.ConnectedMeansAnswers");
+        Assert.Equal(expected, finding.Outcome);
+        if (expected == Outcome.Fail) Assert.Contains("Connected = true", finding.Actual);
+    }
+
+    [Fact]
+    public async Task A_client_released_without_disconnect_taking_the_others_is_caught()
+    {
+        await new EngineTests(output).DefectAsync(Defect.ReleaseDropsAll, "Clients.ReleaseWithoutDisconnect", Outcome.Fail,
+            EngineTests.WithExtended with { AllowMotion = false });
+    }
 }
