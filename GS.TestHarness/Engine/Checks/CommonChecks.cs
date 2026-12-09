@@ -136,7 +136,10 @@ public sealed class CommonChecks : ICheckGroup
         if (!system.Ok || !ra.Ok || !dec.Ok || Values.ToDouble(rawRa) is not { } stateRa || Values.ToDouble(rawDec) is not { } stateDec) return;
 
         const double RaTolerance = 0.01, DecTolerance = 0.05; // as DeviceState.Values
-        bool Same((double Ra, double Dec) p) => Math.Abs(Values.HoursDiff(stateRa, p.Ra)) <= RaTolerance && Math.Abs(stateDec - p.Dec) <= DecTolerance;
+        // At the pole (where a mount starts, at home) RA is undefined, so only Dec says which system a position is in.
+        bool Same((double Ra, double Dec) p)
+            => Math.Abs(stateDec - p.Dec) <= DecTolerance
+               && (Math.Max(Math.Abs(stateDec), Math.Abs(p.Dec)) > 89.9 || Math.Abs(Values.HoursDiff(stateRa, p.Ra)) <= RaTolerance);
         var now = DateTime.UtcNow;
         var name = system.Value.ToString();
         var actual = $"EquatorialSystem {name}: DeviceState RA {CheckContext.Show(stateRa)}, Dec {CheckContext.Show(stateDec)}; " +

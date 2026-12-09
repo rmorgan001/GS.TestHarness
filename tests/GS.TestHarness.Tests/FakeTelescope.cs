@@ -333,6 +333,7 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4, IClie
     void IClientAware.ClientReleased(int clientId)
     {
         if (Has(Defect.ConnectedAfterDisconnect)) return; // this driver keeps its clients connected whatever happens
+        if (clientId == 0 && !Has(Defect.ReleaseDropsAll)) return; // the tests' main session (id 0) is reused after it is disposed
         lock (_clients)
         {
             if (Has(Defect.ReleaseDropsAll)) _clients.Clear();
