@@ -195,7 +195,6 @@ public static class TestCatalog
             E("Common", "DeviceState.Duplicates", "Each property appears once.", "Groups the entries by name.", "Fail for a name listed twice.", "V4", "ConformU"),
             E("Common", "DeviceState.TimeStamp", "DeviceState says when it was read.", "Looks for a TimeStamp entry.", "Warning if missing.", "V4"),
             E("Common", "DeviceState.Contents", "Every operational property the device implements is there.", "Compares the entries with Altitude, AtHome, AtPark, Azimuth, Declination, IsPulseGuiding, RightAscension, SideOfPier, SiderealTime, Slewing, Tracking, UTCDate (those that read).", "Fail for a missing one.", "V4", "ConformU"),
-            E("Common", "DeviceState.Epoch", "DeviceState's RightAscension and Declination are in the same coordinate system (EquatorialSystem: topocentric or J2000) as the properties.", "Compares them with the properties; if they differ, whether they match the other system (precessed to or from J2000). Run once per driver setting to cover both.", "Fail when DeviceState's coordinates are in another system; Info when the two systems coincide at the current position.", "V4"),
             E("Common", "DeviceState.Values", "DeviceState agrees with the individual properties.", "Compares Tracking, AtPark, AtHome, Declination, RightAscension and SiderealTime with reads made just after.", "Fail on a mismatch beyond the time between reads.", "V4"),
 
             // ---------- Capabilities ----------

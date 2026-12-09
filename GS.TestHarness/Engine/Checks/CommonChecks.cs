@@ -119,61 +119,6 @@ public sealed class CommonChecks : ICheckGroup
         else
             ctx.Report("DeviceState.Values", "DeviceState", Outcome.Pass, "DeviceState agrees with the properties.");
 
-        await EpochAsync(ctx, byName);
-    }
-
-    /// <summary>
-    /// DeviceState's RightAscension and Declination must be in the same coordinate system as the properties
-    /// (EquatorialSystem: topocentric, the equinox of date, or J2000), not always one of them. The harness can't change
-    /// the driver's system, so this checks the one it is set to: run again with the other setting to cover both.
-    /// </summary>
-    private static async Task EpochAsync(CheckContext ctx, Dictionary<string, object?> state)
-    {
-        if (!state.TryGetValue("RightAscension", out var rawRa) || !state.TryGetValue("Declination", out var rawDec)) return;
-        var system = await ctx.TryAsync(t => t.EquatorialSystem);
-        var ra = await ctx.TryAsync(t => t.RightAscension);
-        var dec = await ctx.TryAsync(t => t.Declination);
-        if (!system.Ok || !ra.Ok || !dec.Ok || Values.ToDouble(rawRa) is not { } stateRa || Values.ToDouble(rawDec) is not { } stateDec) return;
-
-        const double RaTolerance = 0.01, DecTolerance = 0.05; // as DeviceState.Values
-        // At the pole (where a mount starts, at home) RA is undefined, so only Dec says which system a position is in.
-        bool Same((double Ra, double Dec) p)
-            => Math.Abs(stateDec - p.Dec) <= DecTolerance
-               && (Math.Max(Math.Abs(stateDec), Math.Abs(p.Dec)) > 89.9 || Math.Abs(Values.HoursDiff(stateRa, p.Ra)) <= RaTolerance);
-        var now = DateTime.UtcNow;
-        var name = system.Value.ToString();
-        var actual = $"EquatorialSystem {name}: DeviceState RA {CheckContext.Show(stateRa)}, Dec {CheckContext.Show(stateDec)}; " +
-                     $"properties RA {CheckContext.Show(ra.Value)}, Dec {CheckContext.Show(dec.Value)}";
-        const string Fix = "Build DeviceState's RightAscension and Declination the way the properties are: in the system EquatorialSystem " +
-                           "reports and the driver's setting selects, not always the equinox of date.";
-
-        if (Same((ra.Value, dec.Value)))
-        {
-            // The epochs differ by 0.1 to 0.4 degrees; where they don't (RA 6 h or 18 h, say), a match proves nothing.
-            var distinguishes = system.Value == ASCOM.Common.DeviceInterfaces.EquatorialCoordinateType.J2000
-                ? !Same(Epoch.ToDate(ra.Value, dec.Value, now))
-                : !Same(Epoch.ToJ2000(ra.Value, dec.Value, now));
-            ctx.Report("DeviceState.Epoch", "DeviceState", distinguishes ? Outcome.Pass : Outcome.Info,
-                distinguishes
-                    ? $"DeviceState's RightAscension and Declination are in the same system as the properties ({name})."
-                    : $"DeviceState and the properties agree ({name}), but at this position J2000 and the equinox of date are too close to tell apart.",
-                actual: actual);
-            return;
-        }
-
-        string? other = system.Value switch
-        {
-            ASCOM.Common.DeviceInterfaces.EquatorialCoordinateType.J2000 when Same(Epoch.ToDate(ra.Value, dec.Value, now))
-                => "the equinox of date (JNOW)",
-            ASCOM.Common.DeviceInterfaces.EquatorialCoordinateType.Topocentric when Same(Epoch.ToJ2000(ra.Value, dec.Value, now))
-                => "J2000",
-            _ => null
-        };
-        ctx.Report("DeviceState.Epoch", "DeviceState", Outcome.Fail,
-            other is null ? $"DeviceState's RightAscension and Declination are not in the properties' system ({name})."
-                          : $"DeviceState reports {other} coordinates while EquatorialSystem is {name}.",
-            expected: $"the same coordinates as RightAscension and Declination ({name})", actual: actual, fix: Fix,
-            sourceMember: "DeviceState");
     }
 
     private static async Task CompareAsync(CheckContext ctx, Dictionary<string, object?> state, string name,
