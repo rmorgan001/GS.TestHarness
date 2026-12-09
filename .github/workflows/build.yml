@@ -1,0 +1,66 @@
+# Builds and tests every push to main and every pull request, so a broken change shows up before a release tag.
+# Those runs leave out MotionDefectTests: its 26 cases each drive the simulated mount for about a minute, one after
+# another, so it alone takes over 20 minutes. The weekly run, and a run by hand with "full" ticked, include it.
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  schedule:
+    - cron: "0 19 * * 0"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Also run MotionDefectTests (about 25 minutes more)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the build still running for it.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Windows, like the release: the harness talks to ASCOM COM drivers.
+    runs-on: windows-latest
+    timeout-minutes: ${{ (inputs.full || github.event_name == 'schedule') && 60 || 25 }}
+
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      FULL: ${{ inputs.full || github.event_name == 'schedule' }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      # The test project isn't in GS.TestHarness.slnx; it references the app, so building it builds both.
+      - name: Build
+        run: dotnet build tests/GS.TestHarness.Tests/GS.TestHarness.Tests.csproj -c Release
+
+      # Each test is named as it finishes, and one that runs for over 5 minutes is stopped and named.
+      - name: Test
+        shell: pwsh
+        run: |
+          $filter = if ($env:FULL -eq 'true') { @() } else { @('--filter', 'FullyQualifiedName!~MotionDefectTests') }
+          dotnet test tests/GS.TestHarness.Tests/GS.TestHarness.Tests.csproj -c Release --no-build `
+            --logger trx --logger "console;verbosity=normal" --results-directory TestResults `
+            --blame-hang-timeout 5m --blame-hang-dump-type none @filter
+          if ($LASTEXITCODE) { throw "Tests failed ($LASTEXITCODE)" }
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: TestResults
+          if-no-files-found: ignore
+          retention-days: 14
