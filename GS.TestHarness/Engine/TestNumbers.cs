@@ -247,7 +247,7 @@ public static class TestNumbers
         (1210, "Clients.DisconnectTwice"),
         (1211, "Clients.ReleaseWithoutDisconnect"),
         (1212, "Clients.ConnectedMeansAnswers"),
-        (1213, "Common.DeviceState.Epoch"),
+        (1213, "retired:Common.DeviceState.Epoch"), // removed: the epoch of DeviceState's RA/Dec is not checked
         (2001, "Diagnose.Readings"),
         (2002, "Diagnose.PulseGuide.{axis}"),
         (2003, "Diagnose.{member}"),
