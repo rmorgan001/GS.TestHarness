@@ -27,7 +27,7 @@ namespace GS.TestHarness.Engine.Checks;
 public sealed class ClientsChecks : ICheckGroup
 {
     public string Name => "Clients";
-    public string Description => "Extended: two more clients connect and one disconnects (the other must keep working), parallel reads from four clients, and ten quick connect/disconnect cycles.";
+    public string Description => "Extended: two more clients connect and one disconnects (the other must keep working), parallel reads from four clients, ten quick connect/disconnect cycles, a Disconnect from a client that never connected or that disconnects twice, and a client released without Disconnect.";
 
     public string? SkipReason(CheckContext ctx)
         => !ctx.Options.Extended ? "extended checks are turned off for this run"
@@ -40,6 +40,175 @@ public sealed class ClientsChecks : ICheckGroup
         await TwoClientsAsync(ctx);
         await ParallelReadsAsync(ctx);
         await ConnectCyclesAsync(ctx);
+        await UnbalancedDisconnectsAsync(ctx);
+        await ReleaseWithoutDisconnectAsync(ctx);
+        await ConnectedMeansAnswersAsync(ctx);
+    }
+
+    /// <summary>
+    /// A client that joins a device another client already holds, and reads Connected true without ever connecting itself:
+    /// its calls must be answered. (A driver bug seen in the wild: Connected reads true, but every call is refused until
+    /// the client sets Connected = true, even to the value it already reads.)
+    /// </summary>
+    private static async Task ConnectedMeansAnswersAsync(CheckContext ctx)
+    {
+        ITelescopeSession? s = null;
+        try
+        {
+            s = await ctx.OpenSession!();
+            var connected = await Try(() => s.RunAsync(t => t.Connected, Timeout));
+            if (connected.Error is not null)
+            {
+                ctx.Report("ConnectedMeansAnswers", "Connected", Outcome.Fail, "A client that hadn't connected couldn't read Connected.",
+                    actual: AscomError.Describe(connected.Error), fix: "Connected must always be readable, by every client.",
+                    sourceMember: "Connected");
+                return;
+            }
+            if (!connected.Value)
+            {
+                ctx.Report("ConnectedMeansAnswers", "Connected", Outcome.Info,
+                    "A client that hadn't connected reads Connected false (its own state): nothing to check.",
+                    expected: "if Connected reads true, calls are answered", actual: "Connected false");
+                return;
+            }
+            var ra = await Try(() => s.RunAsync(t => t.RightAscension, Timeout));
+            var ok = ra.Error is null;
+            string? workaround = null;
+            if (!ok)
+            {
+                // Does setting Connected to the value it already reads put it right?
+                var set = await Try(() => s.RunAsync(t => { t.Connected = true; return true; }, Timeout));
+                var again = set.Error is null ? await Try(() => s.RunAsync(t => t.RightAscension, Timeout)) : (default, set.Error);
+                workaround = again.Error is null ? "after Connected = true was set (to the value it already read), the call was answered"
+                    : $"setting Connected = true didn't help either: {AscomError.Describe(again.Error)}";
+            }
+            ctx.Report("ConnectedMeansAnswers", "Connected", ok ? Outcome.Pass : Outcome.Fail,
+                ok ? "A client that never connected itself reads Connected true and its calls are answered."
+                    : "A client that never connected itself reads Connected true, but its calls are refused until it sets Connected = true.",
+                expected: "Connected true means calls are answered",
+                actual: ok ? $"Connected true; RightAscension {CheckContext.Show(ra.Value)}"
+                    : $"Connected true; RightAscension: {AscomError.Describe(ra.Error!)}; {workaround}",
+                fix: "Connected and the members must agree: a client that reads Connected true must be able to call the device. " +
+                     "Either answer calls from every client while the hardware is connected, or report Connected false for a " +
+                     "client that hasn't connected itself.",
+                sourceMember: "Connected");
+        }
+        catch (Exception ex)
+        {
+            ctx.Report("ConnectedMeansAnswers", "Connected", Outcome.Error, $"Couldn't set up another client: {AscomError.Describe(ex)}");
+        }
+        finally
+        {
+            if (s is not null) await ReleaseClientAsync(ctx, s);
+        }
+    }
+
+    /// <summary>Whether the run's own client is still connected and answering, and what it said.</summary>
+    private static async Task<(bool Ok, string Text)> MainClientAsync(CheckContext ctx)
+    {
+        var connected = await ctx.TryAsync(t => t.Connected);
+        var ra = await ctx.TryAsync(t => t.RightAscension);
+        var ok = connected is { Ok: true, Value: true } && ra.Ok;
+        return (ok, $"Connected: {(connected.Ok ? connected.Value.ToString() : connected.ErrorText)}; " +
+                    $"RightAscension: {(ra.Ok ? CheckContext.Show(ra.Value) : ra.ErrorText)}");
+    }
+
+    /// <summary>Puts the run's own client back if a check cut it off, so the next check starts from a known state.</summary>
+    private static async Task RestoreMainClientAsync(CheckContext ctx)
+    {
+        if ((await MainClientAsync(ctx)).Ok) return;
+        try { await ConnectAsync(ctx.Session); }
+        catch { /* the next check reports it */ }
+    }
+
+    /// <summary>
+    /// Disconnects that don't match a Connect. A device that counts its clients must count each client once: a client that
+    /// never connected, or that disconnects twice, must not take away a connection that belongs to another client.
+    /// </summary>
+    private static async Task UnbalancedDisconnectsAsync(CheckContext ctx)
+    {
+        ITelescopeSession? s = null;
+        try
+        {
+            s = await ctx.OpenSession!();
+
+            // 1. Disconnect from a client that never connected.
+            var never = await Try(() => s.RunAsync(t => { t.Disconnect(); return true; }, Timeout));
+            var main = await MainClientAsync(ctx);
+            ctx.Report("DisconnectNeverConnected", "Disconnect", main.Ok ? Outcome.Pass : Outcome.Fail,
+                main.Ok ? "A client that never connected called Disconnect: the run's own client was not affected."
+                    : "A client that never connected called Disconnect, and the run's own client was cut off.",
+                expected: "the run's own client still Connected and answering",
+                actual: main.Text + (never.Error is null ? "" : $"; the Disconnect itself raised: {AscomError.Describe(never.Error)}"),
+                fix: "Disconnect from a client that isn't connected must do nothing. Only remove a client's connection if that " +
+                     "client holds one; don't just decrement a counter.",
+                sourceMember: "Disconnect", sourcePatterns: ["SetConnected", "clientKey"]);
+            await RestoreMainClientAsync(ctx);
+
+            // 2. Connect once, Disconnect twice.
+            await ConnectAsync(s);
+            await s.RunAsync(t => t.Disconnect(), Timeout);
+            var second = await Try(() => s.RunAsync(t => { t.Disconnect(); return true; }, Timeout));
+            main = await MainClientAsync(ctx);
+            ctx.Report("DisconnectTwice", "Disconnect", main.Ok ? Outcome.Pass : Outcome.Fail,
+                main.Ok ? "A client that disconnected twice left the run's own client connected and answering."
+                    : "A client that disconnected twice took the run's own connection with it.",
+                expected: "the run's own client still Connected and answering",
+                actual: main.Text + (second.Error is null ? "" : $"; the second Disconnect raised: {AscomError.Describe(second.Error)}"),
+                fix: "A second Disconnect from the same client must do nothing. Count each client once: the first Disconnect " +
+                     "removes its connection and a repeat finds none to remove.",
+                sourceMember: "Disconnect", sourcePatterns: ["SetConnected", "clientKey"]);
+            await RestoreMainClientAsync(ctx);
+        }
+        catch (Exception ex)
+        {
+            ctx.Report("DisconnectTwice", "Disconnect", Outcome.Error, $"Couldn't set up another client: {AscomError.Describe(ex)}");
+        }
+        finally
+        {
+            if (s is not null) await ReleaseClientAsync(ctx, s);
+        }
+    }
+
+    /// <summary>
+    /// A client that goes away without calling Disconnect (its program crashed, or it just let go of the driver). The
+    /// device must carry on for the other clients; it should also drop that client's connection.
+    /// </summary>
+    private static async Task ReleaseWithoutDisconnectAsync(CheckContext ctx)
+    {
+        ITelescopeSession? r = null;
+        try
+        {
+            r = await ctx.OpenSession!();
+            await ConnectAsync(r);
+            var gone = r;
+            r = null;
+            try { await gone.DisposeAsync(); }
+            catch (Exception ex)
+            {
+                ctx.Report("Cleanup", "Disconnect", Outcome.Error,
+                    $"An extra client could not be released: {AscomError.Describe(ex)}. A connection may still be active.",
+                    actual: ex.ToString(), fix: "Check the driver's connection count and log; cleanup must disconnect and release every client.");
+            }
+            var main = await MainClientAsync(ctx);
+            ctx.Report("ReleaseWithoutDisconnect", "Disconnect", main.Ok ? Outcome.Pass : Outcome.Fail,
+                main.Ok ? "A client released without Disconnect left the run's own client connected and answering."
+                    : "A client released without calling Disconnect took the run's own connection with it.",
+                expected: "the run's own client still Connected and answering",
+                actual: main.Text,
+                fix: "When a client lets go of the driver without Disconnect, drop only that client's connection (in a COM " +
+                     "server, when its object is released) and leave the other clients connected.",
+                sourceMember: "Disconnect", sourcePatterns: ["SetConnected", "clientKey"]);
+            await RestoreMainClientAsync(ctx);
+        }
+        catch (Exception ex)
+        {
+            ctx.Report("ReleaseWithoutDisconnect", "Connect", Outcome.Error, $"Couldn't set up another client: {AscomError.Describe(ex)}");
+        }
+        finally
+        {
+            if (r is not null) await ReleaseClientAsync(ctx, r);
+        }
     }
 
     internal static async Task ConnectAsync(ITelescopeSession s)

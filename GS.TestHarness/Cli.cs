@@ -23,7 +23,7 @@ namespace GS.TestHarness;
 /// Runs the checks from the command line instead of starting the web app, for scripts and build pipelines:
 /// <code>
 /// GS.TestHarness --run Alpaca --host localhost --port 31416 --device 0 [--motion] [--setpark]
-///                [--no-writes] [--no-protocol] [--no-disconnect] [--extended] [--drift-seconds 20]
+///                [--no-writes] [--no-protocol] [--no-disconnect] [--extended] [--groups Connection,Clients] [--drift-seconds 20]
 ///                [--mount simulator|real]
 ///                [--source C:\src\GSServer | https://github.com/owner/repo] [--conformu ConformU-debug-log.txt] [--follow 1-RAC0012 | 1-RCU0012] [--md report.md]
 /// GS.TestHarness --run COM [--progid ASCOM.GS.Sky.Telescope] [--motion] ...
@@ -92,6 +92,9 @@ public static class Cli
             IncludeDisconnected = !Flag("--no-disconnect"),
             SafetyWarnings = !Flag("--no-safety-gate"), // --no-safety-gate: don't ask before the mount moves when something looks unsafe
             Extended = Flag("--extended"),
+            // --groups Connection,Clients: only these check groups (default: all).
+            Groups = Value("--groups") is { Length: > 0 } groups
+                ? [.. groups.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)] : null,
             DriftSeconds = int.TryParse(Value("--drift-seconds"), out var ds) ? Math.Max(5, ds) : 20,
             SlewTimeoutSeconds = int.TryParse(Value("--slew-timeout"), out var st) ? st : 120,
             CallTimeoutSeconds = int.TryParse(Value("--call-timeout"), out var ct) ? ct : 15,

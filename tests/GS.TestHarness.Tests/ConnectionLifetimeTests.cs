@@ -229,10 +229,10 @@ public sealed class ConnectionLifetimeTests : IDisposable
                 return Task.FromResult<ITelescopeSession>(session);
             });
 
-        Assert.Equal(7, extras.Count);
+        Assert.Equal(10, extras.Count);
         Assert.All(extras, s => Assert.Equal(1, s.Disposals));
         Assert.Equal(1, fake.ClientCount);
-        Assert.Equal(7, report.Results.Count(r => r is { Id: "Clients.Cleanup", Outcome: Outcome.Error }));
+        Assert.Equal(10, report.Results.Count(r => r is { Id: "Clients.Cleanup", Outcome: Outcome.Error }));
         await main.ReleaseAsync(Short);
         Assert.Equal(0, fake.ClientCount);
     }
