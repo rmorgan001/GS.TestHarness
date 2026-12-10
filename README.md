@@ -1,152 +1,304 @@
 ﻿# GS Test Harness
 
-Checks GSServer builds for ASCOM compliance and, for each problem, tells you what is wrong, what ASCOM expects,
-how to fix it and where the code to change probably is.
+[![Build](https://github.com/rmorgan001/GS.TestHarness/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/rmorgan001/GS.TestHarness/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/rmorgan001/GS.TestHarness?label=release)](https://github.com/rmorgan001/GS.TestHarness/releases/latest)
+[![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 
-A run tests one server's telescope through **ASCOM ITelescopeV4**. Each server is reached one way:
+**Find out whether your GSServer build plays by the ASCOM rules, and if it doesn't, exactly what to fix.**
 
-- A **COM driver**, such as GSServer's `ASCOM.GS.Sky.Telescope` (Windows only).
-- An **Alpaca Server**, over Alpaca. This also checks the Alpaca HTTP protocol itself: the management API,
-  transaction IDs, the JSON reply shape, error numbers versus HTTP 400, parameter casing and UDP discovery.
+The harness puts a telescope driver through its paces over **ASCOM ITelescopeV4**. For every problem it finds, it tells
+you four things:
 
-Every run is saved, with a reference that starts with its tier (1, 2 or 3) and says which test made it: RAC (ASCOM
-Conformance Check, as 1-RAC0031) or RCU (ConformU Debug Log Test, as 1-RCU0034). A tier 2 run is 2-RAC0032.
+1. **What's wrong**: what the driver actually did.
+2. **What ASCOM expects**: with links to the ASCOM documentation or ConformU code each check is based on.
+3. **How to fix it**: a concrete recommendation.
+4. **Where to look**: the file and line in the server's source code, such as `Driver/Telescope.cs:1265`.
 
-## Download
+It never changes your code. It only recommends.
 
-**[Download the latest Windows release](https://github.com/rmorgan001/GS.TestHarness/releases/latest)**: the
-`GS.TestHarness-<version>-win-x64.zip` file under **Assets**. It needs no .NET installed. Unzip it, run
-`GS.TestHarness.exe`, then open http://localhost:5207 in a browser. All releases are on the
+---
+
+## Contents
+
+- [Get started in two minutes](#get-started-in-two-minutes)
+- [Your first run](#your-first-run)
+- [Two ways to test](#two-ways-to-test)
+- [Three tiers: from "what" to "why" to "fix"](#three-tiers-from-what-to-why-to-fix)
+- [What gets checked](#what-gets-checked)
+- [Point it at your source code](#point-it-at-your-source-code)
+- [Reports](#reports)
+- [Command line](#command-line)
+- [Good to know](#good-to-know)
+- [For developers](#for-developers)
+- [License](#license)
+
+---
+
+## Get started in two minutes
+
+### Option 1: download a release (recommended)
+
+1. Grab **`GS.TestHarness-<version>-win-x64.zip`** from the **Assets** of the
+   **[latest release](https://github.com/rmorgan001/GS.TestHarness/releases/latest)**.
+2. Unzip it anywhere and run **`GS.TestHarness.exe`**.
+3. Open **http://localhost:5207** in your browser.
+
+That's it: no .NET install needed. Older versions are on the
 [Releases page](https://github.com/rmorgan001/GS.TestHarness/releases).
 
-## What gets checked
+### Option 2: run from source
 
-| Group | Checks |
-|---|---|
-| Connection | Connect / Connecting / Connected, Name, Description, DriverInfo, DriverVersion, InterfaceVersion |
-| Protocol | Alpaca only: management API, ClientTransactionID / ServerTransactionID, reply JSON, ErrorNumber, HTTP 400, discovery |
-| Common | SupportedActions, Action, DeviceState (compared with the individual properties) |
-| Capabilities | Every `Can*` property and CanMoveAxis |
-| Properties | Every property: implemented when required, value in range, SiderealTime and UTCDate against this computer's clock |
-| Methods | AxisRates, DestinationSideOfPier |
-| Settings | Writes each setting back unchanged, tries invalid values (which must be refused), tracking rates, targets |
-| Motion | Slews (sync, async, to target, alt/az), syncs, AbortSlew, MoveAxis, PulseGuide, tracking, rate offsets, SideOfPier |
-| ParkHome | FindHome / AtHome, Park / Unpark / AtPark, what a parked mount must refuse, SetPark |
-| Tracking | Extended: tracking on holds RA/Dec, tracking off lets RA follow sidereal time, rate offsets move at the rate set |
-| Clients | Extended: one client disconnecting leaves another working, parallel reads from four clients, ten connect/disconnect cycles |
-| Registration | COM only, from the registry: ASCOM Profile entry, ProgID → CLSID, server for 64- and 32-bit clients |
-| Performance | Property read times (slow reads flagged) and any call that never answered |
-| Disconnected | Disconnect, then NotConnected errors (only when no other client holds the device) |
-| ConformU | Only for a ConformU debug log: reproduced / not reproduced / not checked for each of its problems, generated checks, and diagnoses (rate offsets, pulse guiding) |
-
-**Extended checks** (off by default) add a few minutes: tracking drift and several clients at once.
-
-**Connections.** Testing releases the sidebar client for its device and owns one main client across the tiers; final home operations reuse it. By default, all harness clients for the tested device are disconnected and disposed after completion, cancellation or failure. **Keep one connection after testing** explicitly hands one connected client back to the sidebar after a completed run. Other applications' clients are never closed. **Check the disconnected state** controls test coverage, not cleanup; command-line runs also release their client even with `--no-disconnect`. Cleanup outcomes and failures are reported.
-
-**Quick start.** The **Quick start** button at the top opens the help at a picture of the whole job, from adding a server to a clean report.
-
-**Tabs.** Across the top: **ASCOM Conformance Check** (a full check, with Run, Reports, Reviews and Summary under it),
-**ConformU Debug Log Test** (following up a ConformU log, with Run, Reports, Reviews and Summary showing only its
-runs) and **Options** (what a run may do). Under the server on each test: its source code folder, the **Mount**
-(simulator or real mount), the **Site hemisphere**, the flip angle and the timeouts, with a checklist that marks anything
-that looks wrong. **Reports** also groups each tier 1 report with its tier 2 and tier 3 follow-ups as **run groups**;
-pick one and **Reviews** and **Summary** show it (with none picked they list nothing). **Summary** lists the
-problem areas, each tier 1 problem with its tier 2 and 3 findings, to tick and download as one Markdown file for an AI
-coding agent.
-
-**Motion is off by default.** Turn it on only for a simulator, or for a real mount that is clear to move.
-Tracking and park state are put back afterwards. SetPark (which moves the saved park position) has its own switch.
-
-**ConformU Debug Log Test.** Takes a ConformU *debug* log by drag and drop (a normal log is turned away). Its errors,
-issues and configuration alerts are grouped by ITelescopeV4 member; **Start run**, on the ConformU Debug Log Test tab, checks only those members:
-the groups that cover them, only the parts of each group that touch them, and only findings about them. It then says
-for each problem whether the harness reproduced it, didn't, or couldn't check it. A property no check reached is read by
-a generated check; anything else nothing here can test is flagged to reproduce by hand.
-
-**Diagnoses** (tiers 2 and 3). For RightAscensionRate / DeclinationRate and PulseGuide problems, the deeper tiers measure *why* ConformU saw
-them (a rate that is wrong, or readings too coarse for ConformU's measurement; a stale position reading, a wrong guide
-rate, or time lost per pulse) and recommends where to check GSServer's code, for its simulator or a real mount as set
-by **Mount**. A conformance run's other problems have tier 2 diagnoses too (`Engine/Checks/AreaDiagnostics.cs`): invalid
-arguments (axes, directions, coordinates and settings out of range, and HTTP 400 from the Alpaca server), preconditions
-(tracking off, during a slew), rate offsets at tracking rates other than sidereal (still applied, or only read wrong),
-members answering while disconnected, SlewSettleTime, AxisRates, DriverVersion, the COM registration, and a lost
-connection or hung call (the checks involved are run again, which can take the server down again). Each tests
-around the problem and, with the server's source set, reviews its code (guards called, lines commented out, where a
-setting is used) to name the core issue and the change. The source is only reviewed when it is the server answering's:
-an Alpaca server whose name (from the management API) isn't in the source gets no code review and no file names. The
-harness only recommends: it never changes the server's code.
-
-**Diagnostic tiers.** Both tests go in three tiers, and tier 1 always runs first:
-
-| Tier | ASCOM Conformance Check | ConformU Debug Log Test |
-|---|---|---|
-| 1 | Initial testing to identify problems with the known ASCOM standards | Initial testing to verify the problems already found in the ConformU log |
-| 2 | Further tests within the problem area, with the source code reviewed, to identify the core issue and possible fixes | The same, running or creating tests for the log's problems |
-| 3 | Deep dive tests to verify tier 2's recommendations: a final analysis, summary and recommended fixes | The same, for the log's problems |
-
-After a run, the next tier is offered in the bar above the results for the problems it found that have a deeper test, and only
-those members are tested; the run is linked to the one it follows up. Every check in the catalog (`Engine/TestCatalog.cs`)
-says its tier and, for tiers 2 and 3, which checks of the tier below it follows up; the tests fail if a new check
-doesn't. Each check also has its own number (`Engine/TestNumbers.cs`) whose first digit is its tier: 1001 on for
-tier 1, 2001 on for tier 2, 3001 on for tier 3. A new check takes the next number of its tier, and numbers are never
-reused; the help's Diagnostic tiers section lists which numbers follow up which. Tier 3 ends with a Summary finding: whether it confirms or overturns tier 2, and the final recommendation.
-Reviews add each tier 1 run's deeper findings (the deepest tier's).
-
-**The help** (the **?** at the top right) lists every check: its objective, how it's tested, how the result is
-verified, and the ASCOM documentation or ConformU code it's based on.
-
-**If the device stops answering** part way (a COM server crash, an Alpaca server gone), the run stops with one
-`CommunicationLost` error and keeps what it found so far.
-
-## Running it
-
-From source (to run a release, see [Download](#download)):
+You'll need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
 ```
+git clone https://github.com/rmorgan001/GS.TestHarness.git
+cd GS.TestHarness
 dotnet run --project GS.TestHarness
 ```
 
-Then open http://localhost:5207, drag a server onto the Server card and start a run. The **?** at the top right opens the
-help.
+Then open **http://localhost:5207**.
 
-### From the command line
+> **New here?** Click **Quick start** at the top of the page. It opens the help at a picture of the whole job, from
+> adding a server to a clean report. The **?** at the top right opens the full help, which lists every check: its
+> objective, how it's tested, how the result is verified, and what it's based on.
+
+---
+
+## Your first run
+
+1. **Add a server.** Drag it onto the **Server** card. The harness talks to it one of two ways:
+   - a **COM driver**, such as GSServer's `ASCOM.GS.Sky.Telescope` (Windows only), or
+   - an **Alpaca server**, over the network. This also checks the Alpaca HTTP protocol itself: the management API,
+     transaction IDs, the JSON reply shape, error numbers versus HTTP 400, parameter casing and UDP discovery.
+2. **Tell it about the mount.** Under the server, set the **Mount** (simulator or real mount), the **Site hemisphere**,
+   the flip angle and the timeouts. A checklist marks anything that looks wrong.
+3. **Optionally, set the source code folder** so findings can name the exact file and line
+   ([more below](#point-it-at-your-source-code)).
+4. **Decide whether it may move the mount.** Motion is **off by default**: see the safety note below.
+5. **Start the run** and read the results. Each problem comes with its fix.
+6. **Go deeper.** If tier 1 found something that has a deeper test, the bar above the results offers tier 2, and then
+   tier 3 ([what the tiers do](#three-tiers-from-what-to-why-to-fix)).
+
+> [!WARNING]
+> **Motion is off by default, and that's deliberate.** Turn it on only for a simulator, or for a real mount that is
+> clear to move. Tracking and park state are put back afterwards. **SetPark**, which moves the saved park position, has
+> its own separate switch.
+
+---
+
+## Two ways to test
+
+The tabs across the top give you two kinds of test, plus **Options** (what a run is allowed to do).
+
+### ASCOM Conformance Check
+
+A full check of the driver against the ASCOM standard. Under it: **Run**, **Reports**, **Reviews** and **Summary**.
+
+### ConformU Debug Log Test
+
+Already have a ConformU run that complained? Hand the harness its **debug** log (drag and drop; a normal log is turned
+away) and it follows up exactly those problems:
+
+- The log's errors, issues and configuration alerts are grouped by ITelescopeV4 member.
+- **Start run** checks only those members: just the groups that cover them, just the parts of each group that touch
+  them, and only findings about them.
+- For each of the log's problems it says whether the harness **reproduced** it, **didn't**, or **couldn't check** it.
+- A property no check reached is read by a generated check. Anything nothing here can test is flagged for you to
+  reproduce by hand.
+
+It has its own **Run**, **Reports**, **Reviews** and **Summary**, showing only its runs.
+
+---
+
+## Three tiers: from "what" to "why" to "fix"
+
+Both tests work in three tiers. Tier 1 always runs first. The next tier is offered only for problems that have a deeper
+test, and only those members are tested again.
+
+| Tier | ASCOM Conformance Check | ConformU Debug Log Test |
+|:---:|---|---|
+| **1** | Initial tests that find problems against the known ASCOM standards | Initial tests that check the problems already found in the ConformU log |
+| **2** | Further tests within each problem area, with the source code reviewed, to find the core issue and possible fixes | The same, running or creating tests for the log's problems |
+| **3** | Deep-dive tests that check tier 2's recommendations: a final analysis, a summary and the recommended fix | The same, for the log's problems |
+
+Each run is linked to the one it follows up. **Tier 3 ends with a Summary finding**: whether it confirms or overturns
+tier 2, and the final recommendation.
+
+### What the diagnoses can tell you
+
+Tiers 2 and 3 measure *why* something went wrong, not just *that* it did. A few examples:
+
+- **RightAscensionRate / DeclinationRate**: is the rate really wrong, or were the position readings just too coarse
+  for ConformU's measurement?
+- **PulseGuide**: a stale position reading, a wrong guide rate, or time lost on every pulse?
+- **Invalid arguments**: axes, directions, coordinates and settings out of range, and HTTP 400 from an Alpaca server.
+- **Preconditions**: calls made with tracking off or during a slew.
+- **Rate offsets** at tracking rates other than sidereal: still applied, or only read back wrong?
+- **Members answering while disconnected**, **SlewSettleTime**, **AxisRates**, **DriverVersion** and the **COM
+  registration**.
+- **A lost connection or a hung call**: the checks involved are run again, which can take the server down again.
+
+Each diagnosis tests around the problem and, if you've set the server's source, reviews the code (guards called, lines
+commented out, where a setting is used) to name the core issue and the change to make. Recommendations follow your
+**Mount** setting, so you get advice for GSServer's simulator or for a real mount as appropriate.
+
+---
+
+## What gets checked
+
+| Group | What it covers |
+|---|---|
+| **Connection** | Connect / Connecting / Connected, Name, Description, DriverInfo, DriverVersion, InterfaceVersion |
+| **Protocol** | *Alpaca only:* management API, ClientTransactionID / ServerTransactionID, reply JSON, ErrorNumber, HTTP 400, discovery |
+| **Common** | SupportedActions, Action, DeviceState (compared with the individual properties) |
+| **Capabilities** | Every `Can*` property, and CanMoveAxis |
+| **Properties** | Every property: implemented when required, value in range, SiderealTime and UTCDate against this computer's clock |
+| **Methods** | AxisRates, DestinationSideOfPier |
+| **Settings** | Writes each setting back unchanged, tries invalid values (which must be refused), tracking rates, targets |
+| **Motion** | Slews (sync, async, to target, alt/az), syncs, AbortSlew, MoveAxis, PulseGuide, tracking, rate offsets, SideOfPier |
+| **ParkHome** | FindHome / AtHome, Park / Unpark / AtPark, what a parked mount must refuse, SetPark |
+| **Tracking** | *Extended:* tracking on holds RA/Dec, tracking off lets RA follow sidereal time, rate offsets move at the rate set |
+| **Clients** | *Extended:* one client disconnecting leaves another working, parallel reads from four clients, ten connect/disconnect cycles |
+| **Registration** | *COM only, from the registry:* ASCOM Profile entry, ProgID → CLSID, server for 64- and 32-bit clients |
+| **Performance** | Property read times (slow reads flagged), and any call that never answered |
+| **Disconnected** | Disconnect, then NotConnected errors (only when no other client holds the device) |
+| **ConformU** | *ConformU debug logs only:* reproduced / not reproduced / not checked for each of the log's problems, generated checks, and diagnoses |
+
+**Extended checks** are off by default and add a few minutes: tracking drift, and several clients at once.
+
+---
+
+## Point it at your source code
+
+Give the harness the server's source and its findings get much more useful: they name the code to change, such as
+`Driver/Telescope.cs:1265`, and tier 2 can review the code itself.
+
+- Under the server on each test, **paste a folder path** or **pick one with the folder button**. Folders that hold the
+  driver file are marked.
+- A **GitHub URL** works too. The repository is downloaded and read from a local copy.
+- It's your own setting, saved in `source-folders.json` beside the reports folder.
+- Left blank, there's no code review: findings don't name files, and tier 2 says the code wasn't reviewed.
+
+**Only the right code gets reviewed.** For an Alpaca server, the harness checks that the server's name (from the
+management API) appears in the source. If it doesn't, you get no code review and no file names, rather than advice
+about the wrong code.
+
+**GitHub access.** Public repositories need no token. If `GITHUB_TOKEN` is set, the download uses it first and retries a
+failed request once anonymously. Private repositories need a valid token with access to the repository. The source card
+and the command line say whether a download used a token or anonymous access (including retries), and never show the
+token. Cached downloads record how they were fetched; older copies say that wasn't recorded.
+
+---
+
+## Reports
+
+Every run is saved automatically to **`Documents\GS.TestHarness\Reports`** (change it with the `ReportsFolder`
+setting), as JSON.
+
+- **Download** any report as **Markdown** (ready to paste into an issue), **JSON** or **CSV**, or print / save it as
+  **PDF** from the browser.
+- **Every run has a reference** that starts with its tier and says which test made it: `RAC` for an ASCOM Conformance
+  Check (such as `1-RAC0031`) or `RCU` for a ConformU Debug Log Test (such as `1-RCU0034`). A tier 2 follow-up is
+  `2-RAC0032`.
+- **Run groups.** **Reports** groups each tier 1 report with its tier 2 and tier 3 follow-ups. Pick one and **Reviews**
+  and **Summary** show it; with none picked, they list nothing. Reviews add each tier 1 run's deepest findings.
+- **Summary** lists the problem areas, each tier 1 problem with its tier 2 and 3 findings. Tick the ones you want and
+  download them as **one Markdown file**, handy for handing to an AI coding agent.
+
+---
+
+## Command line
 
 For scripts and build pipelines, `--run` checks one device and exits:
 
 ```
 GS.TestHarness --run Alpaca --host localhost --port 31416 --device 0 [--motion] [--md report.md]
-GS.TestHarness --run COM
+GS.TestHarness --run COM [--progid ASCOM.GS.Sky.Telescope]
 ```
 
-Other options: `--setpark`, `--no-writes`, `--no-protocol`, `--no-disconnect`, `--extended`, `--drift-seconds <s>`, `--slew-timeout <s>`, `--call-timeout <s>`, `--flip-angle <degrees>` (0 to 90, default 0: not known, so the SideOfPier flip isn't checked), `--mount simulator|real`, `--source <folder or GitHub URL>` (the server's source code for this run; a GitHub repository is downloaded first). `--conformu <debug log>` runs the ConformU Debug Log Test instead (only the log's problem members, with the verdicts). `--follow <report id>` runs the next tier for what that saved run found (with the same `--conformu` log for a ConformU run); there is no other way to run tier 2 or 3, and a finished run prints the `--follow` command when a deeper tier is available.
+Not sure what a run will do? Add `--dry-run`. It lists the groups the run would go through, which it would skip and
+why, and any safety warnings, without connecting to the mount or moving anything.
 
-The exit code is 0 when nothing failed, 1 when there were failures or errors, and 2 for bad arguments.
+| Option | What it does |
+|---|---|
+| `--progid <id>` | The COM driver to test (default `ASCOM.GS.Sky.Telescope`) |
+| `--motion` | Allow the mount to move |
+| `--setpark` | Allow SetPark, which moves the saved park position (needs `--motion` too) |
+| `--gate stop\|skip\|proceed` | What to do when something looks unsafe before the mount moves: stop the run (default), skip the moving groups, or go on |
+| `--no-safety-gate` | Don't check for anything unsafe before the mount moves |
+| `--md <file>` | Also write the report as Markdown |
+| `--groups <list>` | Only these check groups, comma-separated, such as `--groups Connection,Clients` (default: all) |
+| `--extended` | Include the extended checks |
+| `--no-writes` | Don't write any settings |
+| `--no-protocol` | Skip the Alpaca protocol checks |
+| `--no-disconnect` | Don't check the disconnected state (the client is still released at the end) |
+| `--mount simulator\|real` | What's behind the driver: GSServer's simulator or a real mount |
+| `--hemisphere north\|south` | The site's hemisphere |
+| `--flip-angle <degrees>` | 0 to 90. Default 0 means "not known", so the SideOfPier flip isn't checked |
+| `--drift-seconds <s>`, `--slew-timeout <s>`, `--call-timeout <s>` | Timing |
+| `--source <folder or GitHub URL>` | The server's source code for this run (a GitHub repository is downloaded first) |
+| `--conformu <debug log>` | Run the ConformU Debug Log Test instead: only the log's problem members, with the verdicts |
+| `--follow <report id>` | Run the next tier for what that saved run found (pass the same `--conformu` log for a ConformU run) |
+| `--dry-run` | Say what the run would do, and stop |
 
-## Where to check the code
+`--follow` is the only way to run tier 2 or 3 from the command line. When a deeper tier is available, a finished run
+prints the `--follow` command for you.
 
-Under the server on each test, set the server's **source code** folder (paste it, or pick it with the folder button:
-folders holding the driver file are marked). It's each person's own setting, saved in `source-folders.json` beside the
-reports folder. It may be any server's code, or a GitHub URL (downloaded and read from a copy here). Left blank, there
-is no code review: findings don't name files and tier 2 says the code wasn't reviewed. Findings then name the code to
-check, such as `Driver/Telescope.cs:1265`.
+**Exit codes:** `0` nothing failed, `1` failures or errors, `2` bad arguments.
 
-Public GitHub repositories need no token. If `GITHUB_TOKEN` is set, the download uses it first and retries a failed
-HTTP request once anonymously. Private repositories require a valid token with repository access. The source card
-and CLI identify token or anonymous access, including retries, without displaying the token. Cached downloads record
-the access mode; older copies identify that it was not recorded.
+---
 
-Reports are saved to `Documents\GS.TestHarness\Reports` (setting `ReportsFolder`), as JSON, and can be downloaded
-as Markdown (ready to paste into an issue), JSON or CSV, or printed / saved as PDF from the browser.
+## Good to know
 
-## Tests
+**Connections are tidied up for you.** Testing releases the sidebar's client for the device and uses one main client
+across the tiers; the final home operations reuse it. By default, every harness client for the tested device is
+disconnected and disposed when testing finishes, is cancelled or fails. **Keep one connection after testing** hands one
+connected client back to the sidebar after a completed run. Other applications' clients are never closed. **Check the
+disconnected state** controls test coverage, not cleanup: command-line runs release their client even with
+`--no-disconnect`. Cleanup results and failures are reported.
+
+**If the device stops answering** part way through (a COM server crash, or an Alpaca server gone), the run stops with
+one `CommunicationLost` error and keeps everything it found so far.
+
+---
+
+## For developers
 
 ```
-dotnet test
+dotnet test tests/GS.TestHarness.Tests
 ```
 
-The tests run the checks against an in-memory mount (`FakeTelescope`). A compliant one must produce no problems,
+The tests run the checks against an in-memory mount (`FakeTelescope`). A compliant mount must produce no problems,
 and each deliberate defect must be caught.
+
+**Faster runs.** `MotionDefectTests` drives the simulated mount for about a minute per case (26 cases, over 20 minutes
+in all). To leave them out:
+
+```
+dotnet test tests/GS.TestHarness.Tests --filter "FullyQualifiedName!~MotionDefectTests"
+```
+
+**CI.** Every push to `main` and every pull request is built and tested on Windows, without `MotionDefectTests`. A
+weekly run, or a manual run of the **Build** workflow with **full** ticked, includes them.
+
+**Releases.** Push a version tag and the **Release** workflow builds the self-contained Windows zip, attaches it to a
+GitHub release, and writes the version into `Directory.Build.props` on `main`. A suffix such as `v1.4.0-beta.1` makes a
+pre-release.
+
+```
+git tag v1.4.0
+git push origin v1.4.0
+```
+
+**Adding a check.** Every check in the catalog (`Engine/TestCatalog.cs`) says its tier and, for tiers 2 and 3, which
+checks of the tier below it follows up. The tests fail if a new check doesn't. Each check also has its own number
+(`Engine/TestNumbers.cs`) whose first digit is its tier: 1001 and up for tier 1, 2001 and up for tier 2, 3001 and up for
+tier 3. A new check takes the next number of its tier, and **numbers are never reused**. The help's Diagnostic tiers
+section lists which numbers follow up which. Tier 2 diagnoses for a conformance run's problems live in
+`Engine/Checks/AreaDiagnostics.cs`.
+
+---
 
 ## License
 
-GNU General Public License v3.0 or later: see [LICENSE](LICENSE).
+GNU General Public License v3.0 or later. See [LICENSE](LICENSE).
