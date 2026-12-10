@@ -343,7 +343,9 @@ internal static class Diagnostics
                     samples.Add((t, ra ? Values.HoursDiff(p.Ra, first.Value.Ra) * 3600 : (p.Dec - first.Value.Dec) * 3600));
                 }
                 if (t >= seconds) break;
-                await Task.Delay(100, ctx.Token);
+                // About 100 ms apart, but not exactly: a fixed interval beats against a mount that updates on its own tick
+                // (GSServer's simulator moves every 20 ms), turning the readings' jitter into a false slope with tiny residuals.
+                await Task.Delay(Random.Shared.Next(80, 121), ctx.Token);
             }
             if (samples.Count < 3) return new Measured(value, null, null, null, "the position couldn't be read");
             // RA: seconds of RA per SI second, against the offset per sidereal second; Dec: arc-seconds per second.
