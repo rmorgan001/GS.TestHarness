@@ -144,7 +144,7 @@ internal static class Diagnostics
     /// <summary>How much the position readings scatter while tracking with no offset, and how often they change.</summary>
     private sealed record Noise(double RaSpreadSec, double DecSpreadArcsec, double? UpdateMs, int Changes, int Reads);
 
-    /// <summary>Reads the position 25 times, 80 ms apart, tracking with no offset: it should hold still.</summary>
+    /// <summary>Reads the position 25 times, about 80 ms apart, tracking with no offset: it should hold still.</summary>
     private static async Task<Noise> ReadingsAsync(CheckContext ctx)
     {
         var reads = new List<(double Ms, double Ra, double Dec)>();
@@ -152,7 +152,7 @@ internal static class Diagnostics
         for (var i = 0; i < 25; i++)
         {
             if (await MotionChecks.PositionAsync(ctx) is { } p) reads.Add((watch.Elapsed.TotalMilliseconds, p.Ra, p.Dec));
-            await Task.Delay(80, ctx.Token);
+            await MotionChecks.SampleDelayAsync(80, ctx.Token);
         }
         if (reads.Count < 2) return new Noise(0, 0, null, 0, reads.Count);
 
@@ -343,9 +343,7 @@ internal static class Diagnostics
                     samples.Add((t, ra ? Values.HoursDiff(p.Ra, first.Value.Ra) * 3600 : (p.Dec - first.Value.Dec) * 3600));
                 }
                 if (t >= seconds) break;
-                // About 100 ms apart, but not exactly: a fixed interval beats against a mount that updates on its own tick
-                // (GSServer's simulator moves every 20 ms), turning the readings' jitter into a false slope with tiny residuals.
-                await Task.Delay(Random.Shared.Next(80, 121), ctx.Token);
+                await MotionChecks.SampleDelayAsync(100, ctx.Token);
             }
             if (samples.Count < 3) return new Measured(value, null, null, null, "the position couldn't be read");
             // RA: seconds of RA per SI second, against the offset per sidereal second; Dec: arc-seconds per second.

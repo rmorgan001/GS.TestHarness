@@ -1461,6 +1461,14 @@ public sealed class MotionChecks : ICheckGroup
         return last;
     }
 
+    /// <summary>
+    /// Waits about <paramref name="ms"/> between position readings, give or take 20%. Never exactly the same each time: a
+    /// fixed interval beats against a mount that updates on its own tick (GSServer's simulator moves every 20 ms), so the
+    /// readings land at the same point of each tick and its jitter is hidden, or turned into a false slope.
+    /// </summary>
+    public static Task SampleDelayAsync(int ms, CancellationToken token = default)
+        => Task.Delay(Random.Shared.Next(ms * 4 / 5, ms * 6 / 5 + 1), token);
+
     public static async Task<(double Ra, double Dec)?> PositionAsync(CheckContext ctx)
     {
         var ra = await ctx.TryAsync(t => t.RightAscension);
