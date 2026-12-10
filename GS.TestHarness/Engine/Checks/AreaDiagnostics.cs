@@ -996,8 +996,9 @@ public static partial class AreaDiagnostics
 
     /// <summary>
     /// How much the readings jump with the mount still (tracking): the largest step between readings, in arc-seconds,
-    /// for RA (scaled by cos Dec) and Dec. GSServer's RA reading jitters by a fraction of an arc-second, which mustn't
-    /// be taken for movement.
+    /// for RA (not scaled by cos Dec) and Dec. GSServer's RA reading jitters by a fraction of an arc-second, which mustn't
+    /// be taken for movement. RA is left unscaled because it's measured where the mount starts (often at the pole, where
+    /// cos Dec is about 0) but used where the slews end: <see cref="TrackSlewAsync"/> scales it by the Dec there.
     /// </summary>
     private static async Task<(double Ra, double Dec)> ReadingNoiseAsync(CheckContext ctx)
     {
@@ -1012,16 +1013,16 @@ public static partial class AreaDiagnostics
         double raMax = 0, decMax = 0;
         for (var i = 1; i < samples.Count; i++)
         {
-            var (r, d) = Steps(samples[i], samples[i - 1]);
+            var (r, d) = Steps(samples[i], samples[i - 1], onSky: false);
             raMax = Math.Max(raMax, r);
             decMax = Math.Max(decMax, d);
         }
         return (raMax, decMax);
     }
 
-    /// <summary>The step between two readings, in arc-seconds: RA (scaled by cos Dec) and Dec apart.</summary>
-    private static (double Ra, double Dec) Steps(Sample a, Sample b)
-        => (Math.Abs(Values.HoursDiff(a.Ra, b.Ra) * 15 * Math.Cos(b.Dec * Math.PI / 180) * 3600), Math.Abs(a.Dec - b.Dec) * 3600);
+    /// <summary>The step between two readings, in arc-seconds: RA (scaled by cos Dec, unless not <paramref name="onSky"/>) and Dec apart.</summary>
+    private static (double Ra, double Dec) Steps(Sample a, Sample b, bool onSky = true)
+        => (Math.Abs(Values.HoursDiff(a.Ra, b.Ra) * 15 * (onSky ? Math.Cos(b.Dec * Math.PI / 180) : 1) * 3600), Math.Abs(a.Dec - b.Dec) * 3600);
 
     /// <summary>Angular distance in arc-seconds between two readings (RA hours scaled by cos Dec).</summary>
     private static double Arcsec(Sample a, Sample b)
@@ -1059,7 +1060,8 @@ public static partial class AreaDiagnostics
         // After the main slew, the last reading still away from where the mount stopped by more than the readings'
         // own jumps with the mount still (twice them, at least 0.05"), axis by axis. Measured from where it stopped
         // rather than step by step, so it doesn't depend on how fast the mount answers.
-        var raLimit = Math.Max(0.05, 2 * noise.Ra);
+        // RA's noise is in arc-seconds of RA: on the sky, it's that times cos Dec where the slew ended.
+        var raLimit = Math.Max(0.05, 2 * noise.Ra * Math.Cos(final.Dec * Math.PI / 180));
         var decLimit = Math.Max(0.05, 2 * noise.Dec);
         var lastMove = mainEnd;
         var largest = 0.0;
@@ -1133,7 +1135,7 @@ public static partial class AreaDiagnostics
         }
 
         var actual = new StringBuilder();
-        actual.AppendLine(FormattableString.Invariant($"With the mount still, the readings jump up to {noise.Ra:0.00}\" in RA and {noise.Dec:0.00}\" in Dec: smaller steps aren't counted as movement."));
+        actual.AppendLine(FormattableString.Invariant($"With the mount still, the readings jump up to {noise.Ra:0.00}\" of RA (less on the sky away from the equator) and {noise.Dec:0.00}\" in Dec: smaller steps aren't counted as movement."));
         actual.AppendLine("Each slew, read every ~0.1 s: the main slew over (within 1\" of where it stopped), the last movement, and Slewing's end:");
         foreach (var (name, settle, end) in rows)
             actual.AppendLine(end is null ? $"  {name}: couldn't be timed"
