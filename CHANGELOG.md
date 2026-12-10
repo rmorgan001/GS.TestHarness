@@ -1,0 +1,84 @@
+# Changelog
+
+What changed in each release of GS Test Harness. Downloads are on the [Releases page](https://github.com/rmorgan001/GS.TestHarness/releases).
+
+**Making a release:** move what's under **Unreleased** into a new `## [x.y.z] - yyyy-mm-dd` section, merge that, then push the tag `vx.y.z`. The release workflow uses that section as the release's notes.
+
+## [Unreleased]
+
+## [1.3.1] - 2026-12-10
+
+### Changed
+- **A friendlier README**: a two-minute quick start, a step-by-step first run, the three tiers explained with examples, and every command-line option in one table, including `--dry-run`, `--gate`, `--no-safety-gate`, `--progid`, `--hemisphere` and `--groups`, which weren't documented before (#18).
+
+No changes to the app itself since 1.3.0.
+
+## [1.3.0] - 2026-12-10
+
+### Added
+- **Alpaca discovery finds devices on every network interface**, over both IPv4 and IPv6, so a PC with several network adapters no longer misses a server. Based on ConformU's Finder (#11, thanks Principia4834).
+- **Four new connection checks** in the Clients group: disconnecting a client that never connected, disconnecting twice, releasing a client without disconnecting it, and whether a client that reads Connected as true is answered straight away (#12).
+- **`--groups` on the command line** runs only the check groups you name, such as `--groups Connection,Clients` (#12).
+- **Continuous integration**: every push to main and every pull request is built and tested, with the slow motion tests run weekly or by hand (#14).
+
+### Fixed
+- The RightAscensionRate and DeclinationRate diagnosis no longer mistakes the simulator's position jitter for a wrong rate. Readings taken at a fixed interval could line up with the simulator's 20 ms tick and turn the jitter into a false slope (#15, #16).
+- The tier 3 SlewSettleTime diagnosis no longer mistakes reading jitter for the mount still creeping after a slew. The jitter was measured at the pole, where it looks almost zero on the sky, but used where the slews end, about 10° lower (#17).
+
+### Removed
+- The DeviceState Epoch check, added in #12, was taken out again (#13).
+
+## [1.2.0] - 2026-12-03
+
+### Added
+- **Lost connections and hung calls get a tier 2 diagnosis**: the checks that were running are run again, and their code is reviewed for the call that fails or the wait that never ends. A lost connection now records the call that failed (#9).
+- **Smaller and larger text buttons** in the header (#10).
+
+### Changed
+- **The harness releases its connections after testing by default.** Runs used to leave COM drivers running and Alpaca servers with orphaned connections. Now every harness client for the tested device is disconnected and disposed when a run finishes, is cancelled or fails, and the cleanup is reported. **Keep one connection after testing** hands one back to the sidebar instead. Other applications' clients are never closed (#8, thanks Principia4834).
+
+### Fixed
+- Bugs found in code review.
+
+## [1.1.1] - 2026-11-23
+
+### Added
+- **What became of a ConformU log's problems**: the Summary tab and downloads now say, for each problem in the log, whether it was reproduced, not reproduced or couldn't be checked.
+
+### Fixed
+- The home check connects its own client when the driver refuses to share one.
+
+## [1.1.0] - 2026-11-22
+
+### Added
+- **Tiers 1 to 3 can chain automatically**, ending with a finished dialog and **suggested tests**. Suggested tests are drafted, grouped and kept between runs, and their titles name the real findings.
+- **Test weights**: adjust and save how much each test counts, and the safety limit. A live failed-weight total stops a tier early for safety. Weights can be exported and imported as JSON, have their own Weights tab, and are recorded in each report.
+
+### Fixed
+- GitHub source downloads retry anonymously when a token fails (#7, thanks Principia4834).
+
+## [1.0.2] - 2026-11-22
+
+### Changed
+- A run now stops with a clear error when InterfaceVersion can't be read, or isn't 3 or 4.
+- On a real mount, rate readings too coarse for ConformU's measurement are reported as Info, not as a driver fault: it's the hardware's step size.
+- Reviews and Summary list nothing until you pick a run group.
+- The README links to the latest Windows release, and local builds report the released version.
+
+## [1.0.1] - 2026-11-21
+
+The first release.
+
+### Added
+- **ASCOM ITelescopeV4 compliance checks** for COM drivers and Alpaca servers: connection, the Alpaca protocol, capabilities, properties, methods, settings, motion, park and home, tracking, several clients, COM registration, performance and the disconnected state.
+- **ConformU Debug Log Test**: drop in a ConformU debug log to check just its problems, with a verdict on each (#2, #3).
+- **Diagnostic tiers**: tier 1 finds problems, tier 2 tests the problem area and reviews the server's source code for the core issue and its fix, and tier 3 checks that recommendation. Every test has a number whose first digit is its tier.
+- **Diagnoses** for RightAscensionRate / DeclinationRate (telling a wrong rate from readings too coarse to measure, or a single stray reading), PulseGuide, SlewSettleTime, invalid arguments, preconditions, rate offsets, clients, Action and discovery (#4, #5).
+- **Source code review**: point the harness at the server's source folder or a GitHub repository, and findings name the file and line to change.
+- **Safety first**: motion is off by default, a run asks you to confirm the mount is at home before it moves it, and a pre-motion gate lets you proceed, skip or stop when something looks unsafe. Checks that move the mount run last.
+- **Meridian flip checks** around a flip angle setting, and a Site hemisphere setting to check SiteLatitude's sign.
+- **Reports** saved for every run, with references such as `1-RAC0031`, run groups across tiers, Reviews, a Recommendations list and a Summary to download as one Markdown file. Downloads in Markdown, JSON and CSV, or print to PDF.
+- **A command line** (`--run`) for scripts and build pipelines, including `--conformu` and `--follow`.
+- **Day, Dusk and Night themes**, plus a custom theme you can edit, export and import.
+- **Built-in help** listing every check, and a Quick start guide.
+- **A release workflow**: a version tag builds the self-contained Windows zip.

@@ -46,6 +46,18 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path publish/GS.TestHarness/* -DestinationPath "GS.TestHarness-${{ steps.version.outputs.version }}-win-x64.zip"
 
+      # The notes are the version's section of CHANGELOG.md ("## [1.2.0] - ..." up to the next "## ["), with GitHub's
+      # list of pull requests and the compare link after it. With no such section, only GitHub's list.
+      - name: Release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $version = [regex]::Escape('${{ steps.version.outputs.version }}')
+          $text = if (Test-Path CHANGELOG.md) { [IO.File]::ReadAllText('CHANGELOG.md') } else { '' }
+          $m = [regex]::Match($text, "(?ms)^## \[$version\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)")
+          $notes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { '' }
+          if (-not $notes) { Write-Host "::warning::CHANGELOG.md has no section for ${{ steps.version.outputs.version }}: using GitHub's generated notes only." }
+          [IO.File]::WriteAllText('release-notes.md', $notes, [Text.UTF8Encoding]::new($false))
+
       - name: Create the release
         shell: pwsh
         env:
@@ -54,6 +66,7 @@ jobs:
           gh release create "${{ github.ref_name }}"
           "GS.TestHarness-${{ steps.version.outputs.version }}-win-x64.zip"
           --title "GS Test Harness ${{ steps.version.outputs.version }}"
+          --notes-file release-notes.md
           --generate-notes
           $(if ('${{ steps.version.outputs.prerelease }}' -eq 'true') { '--prerelease' })
 
