@@ -6,6 +6,13 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-10
+
+### Added
+- **Release notes for every release**, in [CHANGELOG.md](https://github.com/rmorgan001/GS.TestHarness/blob/main/CHANGELOG.md). Each release's notes now come from its section there, followed by GitHub's list of pull requests (#19).
+
+No changes to the app itself since 1.3.1.
+
 ## [1.3.1] - 2026-12-10
 
 ### Changed
