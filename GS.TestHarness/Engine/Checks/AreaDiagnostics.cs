@@ -1007,7 +1007,7 @@ public static partial class AreaDiagnostics
             var ra = await ctx.TryAsync(t => t.RightAscension);
             var dec = await ctx.TryAsync(t => t.Declination);
             if (ra.Ok && dec.Ok) samples.Add(new Sample(0, ra.Value, dec.Value, false));
-            await Task.Delay(50);
+            await MotionChecks.SampleDelayAsync(50);
         }
         double raMax = 0, decMax = 0;
         for (var i = 1; i < samples.Count; i++)
@@ -1051,7 +1051,7 @@ public static partial class AreaDiagnostics
             var now = watch.Elapsed.TotalSeconds;
             if (ra.Ok && dec.Ok && slewing.Ok) samples.Add(new Sample(now, ra.Value, dec.Value, slewing.Value));
             if (ended is null && slewing is { Ok: true, Value: false }) ended = now;
-            await Task.Delay(50);
+            await MotionChecks.SampleDelayAsync(50);
         }
         if (ended is null || samples.Count < 3) return null;
         var final = samples[^1];
