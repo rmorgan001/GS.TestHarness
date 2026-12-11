@@ -2,9 +2,16 @@
 
 What changed in each release of GS Test Harness. Downloads are on the [Releases page](https://github.com/rmorgan001/GS.TestHarness/releases).
 
-**Making a release:** move what's under **Unreleased** into a new `## [x.y.z] - yyyy-mm-dd` section, merge that, then push the tag `vx.y.z`. The release workflow uses that section as the release's notes.
+**Making a release:** in one pull request, move what's under **Unreleased** into a new `## [x.y.z] - yyyy-mm-dd` section and set `<Version>x.y.z</Version>` in `Directory.Build.props`. Merge it, then push the tag `vx.y.z` on that merge. The release workflow uses the section as the release's notes, and stops if the tag and `Directory.Build.props` disagree.
 
 ## [Unreleased]
+
+## [1.3.3] - 2026-12-10
+
+### Changed
+- **The version is set before a release, not after.** The pull request that prepares a release now sets the version in `Directory.Build.props` along with its changelog section. The release workflow checks that the tag matches it, and no longer pushes a version commit to main afterwards (#21).
+
+No changes to the app itself since 1.3.2.
 
 ## [1.3.2] - 2026-12-10
 

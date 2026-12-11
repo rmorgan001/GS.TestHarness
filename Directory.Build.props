@@ -2,8 +2,8 @@
 
   <!-- Shared by every project in the repository. -->
   <PropertyGroup>
-    <!-- The release workflow (.github/workflows/release.yml) sets this to the tag's version after each release, so local builds match. -->
-    <Version>1.3.2</Version>
+    <!-- Set this to the next release's version in the pull request that prepares it (with its CHANGELOG.md section), before tagging: the release workflow (.github/workflows/release.yml) stops if the tag and this disagree. -->
+    <Version>1.3.3</Version>
     <Product>GS Test Harness</Product>
     <Copyright>Copyright (C) Rob Morgan</Copyright>
     <!-- GNU GPL version 3 or later (LICENSE), as the source headers say. -->
