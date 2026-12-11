@@ -6,6 +6,9 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+### Changed
+- **The RightAscensionRate / DeclinationRate diagnosis needs stronger evidence before it calls a small offset wrong**: four standard errors instead of three (and still at least 10%). With jittery position readings, three standard errors called a right rate wrong in about 1 run in 60; four, in about 1 in 600. A small rate error now has to be slightly larger to be reported.
+
 ## [1.3.3] - 2026-12-10
 
 ### Changed

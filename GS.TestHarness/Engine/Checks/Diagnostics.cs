@@ -223,10 +223,11 @@ internal static class Diagnostics
 
         // The fitted rate (a reading every 100 ms) is what the mount really does; ConformU's two readings are what it saw.
         // The large offsets settle whether the rate is right (the readings' scatter is tiny next to them). A small offset
-        // is only wrong if it's off by more than its measurement can tell (three standard errors, and at least 10%).
+        // is only wrong if it's off by more than its measurement can tell (four standard errors, and at least 10%). Four,
+        // not three: with ~20 readings and two signs, three called a right rate wrong in about 1 run in 60 on jittery readings.
         var largeOk = ok.Where(r => Math.Abs(r.Value) == Offset(LargeArcsec)).ToList();
         var smallOk = ok.Where(r => Math.Abs(r.Value) == Offset(SmallArcsec)).ToList();
-        var smallWrong = smallOk.Where(r => Math.Abs(r.Fitted!.Value - 1) > Math.Max(0.1, 3 * r.FittedError!.Value)).ToList();
+        var smallWrong = smallOk.Where(r => Math.Abs(r.Fitted!.Value - 1) > Math.Max(0.1, 4 * r.FittedError!.Value)).ToList();
         var fittedDev = largeOk.Count > 0 ? largeOk.Max(r => Math.Abs(r.Fitted!.Value - 1)) : smallOk.Max(r => Math.Abs(r.Fitted!.Value - 1));
         if (fittedDev <= 0.03 && smallWrong.Count > 0)
         {
