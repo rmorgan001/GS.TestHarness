@@ -141,7 +141,7 @@ public class ConformUTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task Connected_true_after_Disconnect_is_reproduced()
+    public async Task Connected_true_after_Disconnect_is_explained_when_a_client_is_released_without_Disconnect()
     {
         var log = await ConformULog.ParseAsync("conformu.txt", """
             09:04:39.389 ASCOM Universal Device Conformance Checker Version 4.6.0.56430, Build time: Mon 26 October 2026 15:12:58
@@ -151,12 +151,15 @@ public class ConformUTests(ITestOutputHelper output)
         var plan = log.Plan();
         var options = EngineTests.Everything with { AllowMotion = false, Groups = plan.Groups, Members = plan.Members, Extended = true };
 
+        // The extended Clients check disposes an extra client without Disconnect; an Alpaca server may keep that connection active.
         var bad = await EngineTests.RunAsync(new FakeTelescope(Defect.ConnectedAfterDisconnect), options, conformU: log);
         var disconnect = Assert.Single(bad.Results, r => r.Id == "Disconnected.Disconnect");
-        Assert.Equal(Outcome.Fail, disconnect.Outcome);
-        Assert.Contains("no other client held the device", disconnect.Message);
-        var verdict = Assert.Single(bad.Results, r => r.Id == "ConformU.Connected.Reproduced");
+        Assert.Equal(Outcome.Info, disconnect.Outcome);
+        Assert.Contains("released a client without calling Disconnect", disconnect.Message);
+        var verdict = Assert.Single(bad.Results, r => r.Id == "ConformU.Connected.Explained");
+        Assert.Equal(Outcome.Warning, verdict.Outcome);
         Assert.Contains("Disconnected.Disconnect", verdict.Actual);
+        Assert.DoesNotContain(bad.Results, r => r.Id is "ConformU.Connected.Reproduced" or "ConformU.Connected.NotReproduced");
 
         var good = await EngineTests.RunAsync(new FakeTelescope(), options, conformU: log);
         Assert.Equal(Outcome.Pass, Assert.Single(good.Results, r => r.Id == "Disconnected.Disconnect").Outcome);
