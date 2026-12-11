@@ -281,8 +281,9 @@ dotnet test tests/GS.TestHarness.Tests --filter "FullyQualifiedName!~MotionDefec
 **CI.** Every push to `main` and every pull request is built and tested on Windows, without `MotionDefectTests`. A
 weekly run, or a manual run of the **Build** workflow with **full** ticked, includes them.
 
-**Releases.** First move what's under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) into a new `## [1.4.0] - date`
-section and merge that. Then push a version tag:
+**Releases.** First, in one pull request, move what's under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) into a new
+`## [1.4.0] - date` section and set `<Version>1.4.0</Version>` in `Directory.Build.props`. Merge it, then tag that
+merge:
 
 ```
 git tag v1.4.0
@@ -290,8 +291,9 @@ git push origin v1.4.0
 ```
 
 The **Release** workflow builds the self-contained Windows zip and attaches it to a GitHub release. The release notes
-are the version's CHANGELOG section, followed by GitHub's list of pull requests. The workflow also writes the version
-into `Directory.Build.props` on `main`. A suffix such as `v1.4.0-beta.1` makes a pre-release.
+are the version's CHANGELOG section, followed by GitHub's list of pull requests. It stops before building anything if
+the tag and `Directory.Build.props` disagree, and it never changes `main`. A suffix such as `v1.4.0-beta.1` makes a
+pre-release (`Directory.Build.props` still says `1.4.0`).
 
 **Adding a check.** Every check in the catalog (`Engine/TestCatalog.cs`) says its tier and, for tiers 2 and 3, which
 checks of the tier below it follows up. The tests fail if a new check doesn't. Each check also has its own number
