@@ -39,6 +39,8 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
     public TestTarget? Target { get; private set; }
     private bool _connected;
     private bool? _wasConnected;
+    // The Clients check releases one client without Disconnect on purpose, so the hardware stays held by exactly that client.
+    private bool _leftClientConnected;
     public bool IsTesting(TestTarget target) => IsRunning && Target is { } current && TestTarget.SameDevice(current, target);
     public bool IsConnectedTo(TestTarget target) => IsTesting(target) && _connected;
     public RunOptions? Options { get; private set; }
@@ -183,6 +185,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
             IsRunning = true;
             _connected = false;
             _wasConnected = null;
+            _leftClientConnected = false;
             Target = target;
             Options = options;
             ConformU = conformU;
@@ -333,12 +336,15 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
                     _connected = false;
                     if (reserved && server is not null) connections.EndTest(server.Id);
                 }
-                if (hardwareConnected && _wasConnected == false)
+                // _wasConnected == false: the mount had no connections when testing started, so any that remain are the run's own.
+                var heldOnPurpose = hardwareConnected && _wasConnected == false && _leftClientConnected;
+                if (hardwareConnected && _wasConnected == false && !_leftClientConnected)
                     throw new InvalidOperationException("The driver still reports Connected true after the last harness client was released, although no client held the hardware when testing started.");
                 if (setupError is not null) throw new InvalidOperationException("Connection setup or sidebar release failed; cleanup could not be verified.", setupError);
                 if (_reports.Any(r => r.Results.Any(f => f.Outcome == Outcome.Error && f.Id.EndsWith(".Cleanup", StringComparison.Ordinal))))
                     throw new InvalidOperationException("An extra test client could not be released; see the Cleanup findings.");
                 var message = retained ? "One connection kept in the sidebar (Keep one connection was selected)."
+                    : heldOnPurpose ? "Harness connections released. The mount had no connections when testing started, and the hardware is now held by a client the harness left connected on purpose (the Clients check releases one without calling Disconnect). Check that the server shows exactly one connection still active."
                     : hardwareConnected ? "Harness connections released. The driver still reports the hardware connected; another client or the server may hold it."
                     : "Harness connections released.";
                 connectionResult = new CheckResult { Id = "Run.Connections", Group = "Run", Member = "Disconnect", Outcome = Outcome.Info, Message = message };
@@ -444,6 +450,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
                 r =>
                 {
                     if (_wasConnected is null && r.Id == "Connection.Connected.Read" && bool.TryParse(r.Actual, out var before)) _wasConnected = before;
+                    if (r.Id == "Clients.ReleaseWithoutDisconnect") _leftClientConnected = true;
                     if (r.Id is "Connection.Connect" or "Connection.Connected.SetTrueWhenConnected" && r.Outcome is Outcome.Pass or Outcome.Warning) _connected = true;
                     if (r.Id == "Disconnected.Disconnect" && r.Outcome is Outcome.Pass or Outcome.Info) _connected = false;
                     lock (_gate) _results.Add(r);
