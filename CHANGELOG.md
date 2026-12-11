@@ -6,8 +6,12 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-10
+
 ### Changed
-- **The version is set before a release, not after.** The pull request that prepares a release now sets the version in `Directory.Build.props` along with its changelog section. The release workflow checks that the tag matches it, and no longer pushes a version commit to main afterwards.
+- **The version is set before a release, not after.** The pull request that prepares a release now sets the version in `Directory.Build.props` along with its changelog section. The release workflow checks that the tag matches it, and no longer pushes a version commit to main afterwards (#21).
+
+No changes to the app itself since 1.3.2.
 
 ## [1.3.2] - 2026-12-10
 
