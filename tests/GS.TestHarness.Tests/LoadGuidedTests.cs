@@ -159,6 +159,7 @@ public sealed class LoadGuidedTests : IDisposable
         var path = Path.Combine(AppContext.BaseDirectory, "TestFiles", "Load", "S15.json");
         var scenario = LoadScenarios.Parse(File.ReadAllText(path)).Scenario!;
         Assert.Equal("real", scenario.Needs.Mount);
-        Assert.Equal(["outage", "recovery"], scenario.Events.Select(e => e.Expect));
+        // The mount's lead, then the shared hub: two outages, each followed by a recovery.
+        Assert.Equal(["outage", "recovery", "outage", "recovery"], scenario.Events.Select(e => e.Expect));
     }
 }
