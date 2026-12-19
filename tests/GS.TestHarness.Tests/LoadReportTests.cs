@@ -128,14 +128,14 @@ public sealed class LoadReportTests : IDisposable
     }
 
     [Fact]
-    public async Task Follow_up_and_load_generators_are_refused_until_they_exist()
+    public async Task Follow_up_and_the_emulator_are_refused_until_they_exist()
     {
         var store = new ReportStore(Path.Combine(_folder, "Reports"));
         var scenario = LoadScenarios.Parse(Scenario).Scenario!;
         foreach (var args in new[]
         {
             new LoadArgs { Scenario = "T", Follow = "1-RLT0001" },
-            new LoadArgs { Scenario = "T", CpuPercent = 50 }
+            new LoadArgs { Scenario = "T", Emulators = ["COM21:COM22"] }
         })
             Assert.Equal(2, await LoadRun.RunAsync(new TestTarget(), Codebase.GSServer, new RunOptions(), args, scenario, store, null, GateDecision.Stop));
     }

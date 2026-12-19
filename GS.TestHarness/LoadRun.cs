@@ -107,19 +107,43 @@ internal static class LoadRun
             (_, number) => OpenAsync(slots.Count > 1 ? target with { ProgId = GsMountsNames.DriverFor(target.ProgId, slots[(number - 1) % slots.Count]) } : target, callTimeout));
         if (engine.Problem() is { } problem) return new LoadOutcome { Failure = problem, BadOptions = true };
 
+        // The load generators start first, and the host's CPU is sampled from the moment the clients begin.
+        var generatorPlan = new LoadGeneratorPlan(Math.Max(args.CpuPercent, scenario.Load.Cpu), args.Disk || scenario.Load.Disk, args.Defender || scenario.Load.Defender);
+        LoadGeneratorSet? generators = null;
+        var pc = PcInfo.Collect(args.UsbTopology);
         var started = DateTimeOffset.Now;
-        status?.Invoke($"Running {scenario.Id} {scenario.Name}…");
         LoadRunResult result;
+        HostFigures host;
+        using var sampler = new HostSampler(() => ServerProcessFinder.Find(target));
         try
         {
+            if (generatorPlan.Any)
+            {
+                status?.Invoke("Starting the load generators…");
+                generators = await LoadGeneratorSet.StartAsync(generatorPlan, token);
+            }
+            status?.Invoke($"Running {scenario.Id} {scenario.Name}…");
+            sampler.Start();
             result = await engine.RunAsync(token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return new LoadOutcome { StoppedAtGate = true };
         }
         catch (Exception ex)
         {
             return new LoadOutcome { Failure = $"The Load test couldn't run: {AscomError.Describe(ex)}" };
         }
+        finally
+        {
+            host = await sampler.StopAsync();
+            if (generators is not null) await generators.DisposeAsync();
+        }
+        result.Notes.AddRange(generators?.Notes ?? []);
+        if (host.PcCpuAvg > 90 && generatorPlan.CpuPercent == 0)
+            result.Notes.Add($"The PC averaged {host.PcCpuAvg:0}% CPU with no CPU load generator on: something else was using it, which will have slowed the calls.");
 
-        var report = LoadReportBuilder.Build(id, target, options, identity, started, scenario, result, limits, baseline);
+        var report = LoadReportBuilder.Build(id, target, options, identity, started, scenario, result, limits, baseline, pc, host, generators?.Running);
         try
         {
             await store.SaveAsync(report);
@@ -181,9 +205,9 @@ internal static class LoadRun
             Console.Error.WriteLine("--run Load: --follow isn't available yet (the follow-up tiers come in a later step).");
             return 2;
         }
-        if (args.CpuPercent > 0 || args.Disk || args.Emulators.Count > 0)
+        if (args.Emulators.Count > 0)
         {
-            Console.Error.WriteLine("--run Load: --cpu, --disk and --emulator aren't available yet (the load generators and the mount emulator come in later steps).");
+            Console.Error.WriteLine("--run Load: --emulator isn't available yet (the mount emulator comes in a later step).");
             return 2;
         }
 

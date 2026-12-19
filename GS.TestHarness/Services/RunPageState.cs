@@ -119,6 +119,12 @@ public sealed class RunPageState
     /// <summary>Scales the scenario's client counts.</summary>
     public int LoadClients { get; set; } = 1;
 
+    /// <summary>The load generators: CPU share (0 = the scenario's), disk, Defender scan; and the USB topology for the PC information.</summary>
+    public int LoadCpu { get; set; }
+    public bool LoadDisk { get; set; }
+    public bool LoadDefender { get; set; }
+    public string LoadUsb { get; set; } = "";
+
     /// <summary>GS.Mounts slots to load, such as "1,2,3" (blank: the scenario's).</summary>
     public string LoadSlots { get; set; } = "";
 

@@ -20,6 +20,9 @@ using GS.TestHarness.Components;
 using GS.TestHarness.Engine;
 using GS.TestHarness.Services;
 
+// A load generator the Load test started as a child process: it makes its load and nothing else.
+if (LoadGeneratorWorker.IsWorker(args)) return LoadGeneratorWorker.Run(args);
+
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args,

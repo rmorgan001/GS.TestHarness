@@ -16,6 +16,14 @@
 
 @* What a Load run measured, member by member: service time (inside the call) and delay (how late each call began). *@
 
+@if (Summary.Pc is { } pc)
+{
+    <p class="small pc-info">
+        <b>PC</b> @pc.Machine@(pc.Cpu is null ? "" : $" · {pc.Cpu}, {pc.LogicalCores} logical cores")@(pc.RamMb is { } ram ? $" · {ram / 1024.0:0.#} GB RAM" : "")@(pc.SystemDisk is null ? "" : $" · {pc.SystemDisk} system drive")
+        @(pc.Windows is null ? "" : $"· {pc.Windows}")@(pc.PowerPlan is null ? "" : $" · power plan {pc.PowerPlan}")@(pc.PowerSource is null ? "" : $" · {pc.PowerSource}")@(pc.HarnessVersion is null ? "" : $" · harness {pc.HarnessVersion}")
+        @if (pc.UsbTopology is not null) { <br /><b>USB topology</b> @pc.UsbTopology }
+    </p>
+}
 <h2>Load: @Summary.ScenarioId <span class="muted">@Summary.ScenarioName</span></h2>
 <p class="muted small">@Summary.Clients connections, @Summary.Actions.ToString("N0") timed actions over @F(Summary.Seconds) s.
     Times are in milliseconds, measured by the client from inside the call. Delay is how late a call began against when it was due.</p>
@@ -104,6 +112,14 @@
     <h3>Results row <small class="muted">for the performance test plan</small></h3>
     <pre class="mono small">@LoadReportBuilder.ResultsHeader
 @Summary.ResultsRow</pre>
+}
+@if (Summary.Host is { } host)
+{
+    <h3>The harness and the PC</h3>
+    <p class="small">Load generators: @(Summary.Generators.Count == 0 ? "none" : string.Join(", ", Summary.Generators)).
+        CPU, as a share of the whole PC sampled every second (@host.Samples.ToString("N0") samples): the harness averaged @F(host.HarnessCpuAvg)% (p95 @F(host.HarnessCpuP95)%, max @F(host.HarnessCpuMax)%);
+        the PC averaged @F(host.PcCpuAvg)% (p95 @F(host.PcCpuP95)%, max @F(host.PcCpuMax)%)@(host.ServerCpuAvg is { } sc ? $"; the server ({host.ServerProcess}) averaged {F(sc)}%" : "").</p>
+    @foreach (var n in host.Notes) { <p class="muted small">@n</p> }
 }
 @if (Summary.Server is { } server)
 {

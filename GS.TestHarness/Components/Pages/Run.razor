@@ -287,7 +287,24 @@ else
                             </label>
                         }
                     </div>
-                    <p class="muted small">CPU, disk and network load generators, and the mount emulator, come in a later step.</p>
+                    @* The load generators run as child processes of the harness, so its own timing threads aren't starved by them. *@
+                    <div class="timeout-fields">
+                        <label class="mount-field" title="Busy threads at this share of every 10 ms, in a separate process. 0 uses the scenario's own (usually none).">
+                            <span>CPU load (%)</span>
+                            <input type="number" min="0" max="100" class="narrow-input" @bind="_cpu" @bind:after="SaveLoadChoices" disabled="@Runs.IsRunning" />
+                        </label>
+                        <label class="check" title="A child process copying a 2 GB file back and forth on the system drive, unbuffered.">
+                            <input type="checkbox" @bind="_disk" @bind:after="SaveLoadChoices" disabled="@Runs.IsRunning" /> <span>Disk load</span>
+                        </label>
+                        <label class="check" title="A Defender quick scan, stopped at the end of the run or after 30 minutes.">
+                            <input type="checkbox" @bind="_defender" @bind:after="SaveLoadChoices" disabled="@Runs.IsRunning" /> <span>Defender scan</span>
+                        </label>
+                    </div>
+                    <label class="mount-field" title="Hub, powered or not, which port each device uses, serial adapter and latency timer: kept in the report's PC information. For the real-mount scenarios.">
+                        <span>USB topology <small class="muted">written in the report</small></span>
+                        <input type="text" @bind="_usb" @bind:after="SaveLoadChoices" disabled="@Runs.IsRunning" />
+                    </label>
+                    <p class="muted small">The mount emulator comes in a later step.</p>
                     @if (_loadError is { } loadError)
                     {
                         <p class="conformu-error">@loadError</p>
@@ -780,6 +797,9 @@ else
     private int? _minutes;
     private int _clients = 1;
     private string _slots = "";
+    private int _cpu;
+    private bool _disk, _defender;
+    private string _usb = "";
     private LoadScenario? _picked;
     private IReadOnlyList<string> _pickedProblems = [];
     private string? _loadError;
@@ -791,6 +811,7 @@ else
         _scenarios = [.. _loadFiles.List().Where(f => !f.Name.StartsWith("limits", StringComparison.OrdinalIgnoreCase))];
         _scenario = _scenarios.Any(f => f.Name == State.LoadScenario) ? State.LoadScenario : _scenarios.FirstOrDefault()?.Name;
         (_minutes, _clients, _slots) = (State.LoadMinutes, Math.Max(1, State.LoadClients), State.LoadSlots);
+        (_cpu, _disk, _defender, _usb) = (State.LoadCpu, State.LoadDisk, State.LoadDefender, State.LoadUsb);
         await PickScenarioAsync();
     }
 
@@ -810,6 +831,7 @@ else
         State.LoadMinutes = _minutes;
         State.LoadClients = Math.Max(1, _clients);
         State.LoadSlots = _slots;
+        (State.LoadCpu, State.LoadDisk, State.LoadDefender, State.LoadUsb) = (Math.Clamp(_cpu, 0, 100), _disk, _defender, _usb);
     }
 
     /// <summary>Checks the choices as the command line does, then runs the scenario through the same safety dialog as the other tests.</summary>
@@ -838,7 +860,8 @@ else
                 if (!slots.Contains(n)) slots.Add(n);
             }
         }
-        var args = new LoadArgs { Scenario = scenario.Id, Minutes = _minutes, Clients = Math.Max(1, _clients), Slots = slots };
+        var args = new LoadArgs { Scenario = scenario.Id, Minutes = _minutes, Clients = Math.Max(1, _clients), Slots = slots,
+            CpuPercent = Math.Clamp(_cpu, 0, 100), Disk = _disk, Defender = _defender, UsbTopology = string.IsNullOrWhiteSpace(_usb) ? null : _usb };
         if (_minutes is <= 0) { _loadError = "Minutes must be a whole number more than 0."; return; }
         if ((LoadCli.Check(args, codebase, options.Mount) ?? LoadCli.CheckScenario(scenario, options.AllowMotion, options.Mount)) is { } problem)
         {

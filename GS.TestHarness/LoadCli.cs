@@ -30,6 +30,10 @@ public sealed record LoadArgs
     public int? Clients { get; init; }
     public int CpuPercent { get; init; }
     public bool Disk { get; init; }
+    public bool Defender { get; init; }
+
+    /// <summary>The USB topology, written by hand, for the PC information (the real-mount scenarios).</summary>
+    public string? UsbTopology { get; init; }
 
     /// <summary>The mount emulator's port pairs, one per slot.</summary>
     public IReadOnlyList<string> Emulators { get; init; } = [];
@@ -117,7 +121,7 @@ public static class LoadCli
 
         return (new LoadArgs
         {
-            Scenario = scenario, Minutes = minutes, Clients = clients, Slots = slots, CpuPercent = cpu, Disk = flag("--disk"),
+            Scenario = scenario, Minutes = minutes, Clients = clients, Slots = slots, CpuPercent = cpu, Disk = flag("--disk"), Defender = flag("--defender"), UsbTopology = value("--usb-topology"),
             Emulators = emulators, Compare = value("--compare"), LimitsFile = value("--limits"), Follow = value("--follow")
         }, null);
     }

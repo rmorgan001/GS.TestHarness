@@ -611,7 +611,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
     // ---------- The Windows timer ----------
 
     /// <summary>Holds the system timer at 1 ms for the run, so a wait ends when it should, not at the next 15 ms tick.</summary>
-    private sealed class HighResolutionTimer : IDisposable
+    internal sealed class HighResolutionTimer : IDisposable
     {
         private readonly bool _held;
 

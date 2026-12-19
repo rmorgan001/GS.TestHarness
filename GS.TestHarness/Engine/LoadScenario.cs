@@ -123,6 +123,9 @@ public sealed record LoadGenerators
     /// <summary>The CPU hog's share, 0 to 100 (0: off).</summary>
     public int Cpu { get; init; }
     public bool Disk { get; init; }
+
+    /// <summary>A Defender quick scan (skipped, with a note, if MpCmdRun.exe isn't there).</summary>
+    public bool Defender { get; init; }
 }
 
 /// <summary>What a scenario needs of the run.</summary>

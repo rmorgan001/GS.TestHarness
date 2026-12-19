@@ -253,7 +253,7 @@ public static class Cli
             Console.WriteLine($"  at {e.At}: {e.Do}{(e.Do == "prompt" ? $" \"{e.Text}\"" : $" {e.Client}")}.");
         if (load.Slots is { } slots)
             Console.WriteLine("Slots: " + string.Join(", ", slots.Select(n => $"ASCOM.GS.Mount{n}.Telescope")) + ".");
-        Console.WriteLine($"Load generators: CPU {load.CpuPercent}%, disk {(load.Disk ? "on" : "off")}; " +
+        Console.WriteLine($"Load generators: CPU {Math.Max(load.CpuPercent, scenario.Load.Cpu)}%, disk {(load.Disk || scenario.Load.Disk ? "on" : "off")}, Defender scan {(load.Defender || scenario.Load.Defender ? "on" : "off")}; " +
                           (load.Emulators.Count > 0 ? $"mount emulator on {string.Join(", ", load.Emulators)}." : "no mount emulator."));
         Console.WriteLine($"Motion {(options.AllowMotion ? "on" : "off")}, mount {options.Mount.ToString().ToLowerInvariant()}.");
         return 0;

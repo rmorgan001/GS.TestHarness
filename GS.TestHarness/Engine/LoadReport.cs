@@ -66,6 +66,15 @@ public sealed record LoadSummary
 
     /// <summary>What the server reported about itself (null: the run didn't ask).</summary>
     public ServerFigures? Server { get; init; }
+
+    /// <summary>The PC the run was made on.</summary>
+    public PcInfo? Pc { get; init; }
+
+    /// <summary>The harness's and the PC's CPU over the run, and the server process's where it was found.</summary>
+    public HostFigures? Host { get; init; }
+
+    /// <summary>The load generators that ran with it ("CPU 80% on 4 threads", "disk"...).</summary>
+    public List<string> Generators { get; init; } = [];
 }
 
 /// <summary>Makes a Load run's report: the same <see cref="RunReport"/> the other tests save, so it is stored, listed and downloaded the same way.</summary>
@@ -100,7 +109,8 @@ public static class LoadReportBuilder
 
     /// <summary>The report of a run. Its findings are what can be said without the limits (the next build step): a run that was too late, calls that failed, calls that hung.</summary>
     public static RunReport Build(string id, TestTarget target, RunOptions options, DeviceIdentity identity, DateTimeOffset started,
-        LoadScenario scenario, LoadRunResult run, LoadLimitSet? limits = null, RunReport? baseline = null)
+        LoadScenario scenario, LoadRunResult run, LoadLimitSet? limits = null, RunReport? baseline = null,
+        PcInfo? pc = null, HostFigures? host = null, IReadOnlyList<string>? generators = null)
     {
         var results = new List<CheckResult>();
         CheckResult Make(string testId, string member, Outcome outcome, string message, string? expected = null, string? actual = null, string? fix = null)
@@ -127,10 +137,10 @@ public static class LoadReportBuilder
                     expected: "Every call answers.",
                     actual: run.ErrorKinds.FirstOrDefault(k => k.Member == m.Member && k.Kind == "Hung") is { } hung ? $"{hung.Kind} ×{hung.Count}" : null));
         }
-        var summary = Summarise(scenario, run);
+        var summary = Summarise(scenario, run) with { Pc = pc, Host = host, Generators = [.. generators ?? []] };
         if (limits is not null)
         {
-            var rows = limits.Evaluate(scenario.Id, summary.Members, LoadLimitSet.IsSamePc(target), summary.Server, summary.Seconds);
+            var rows = limits.Evaluate(scenario.Id, summary.Members, LoadLimitSet.IsSamePc(target), summary.Server, summary.Seconds, host);
             foreach (var row in rows)
             {
                 var outcome = row.Status switch { LoadLimitRow.Pass => Outcome.Pass, LoadLimitRow.Fail => Outcome.Fail, _ => Outcome.Skipped };
@@ -175,6 +185,28 @@ public static class LoadReportBuilder
             + $"{load.Members.Sum(m => m.Errors - m.Hung):N0} | {load.Members.Sum(m => m.Hung):N0} | {verdict} |";
     }
 
+    private static void AppendPc(System.Text.StringBuilder sb, PcInfo pc)
+    {
+        sb.AppendLine("PC: " + string.Join("; ", new[]
+        {
+            pc.Machine, pc.Cpu is null ? null : $"{pc.Cpu}, {pc.LogicalCores} logical cores", pc.RamMb is { } ram ? $"{ram / 1024.0:0.#} GB RAM" : null,
+            pc.SystemDisk is null ? null : $"{pc.SystemDisk} system drive", pc.Windows, pc.PowerPlan is null ? null : $"power plan {pc.PowerPlan}",
+            pc.PowerSource, pc.HarnessVersion is null ? null : $"harness {pc.HarnessVersion}"
+        }.Where(x => x is not null)) + ".");
+        if (pc.UsbTopology is not null) sb.AppendLine().AppendLine($"USB topology: {pc.UsbTopology}");
+        sb.AppendLine();
+    }
+
+    private static void AppendHost(System.Text.StringBuilder sb, HostFigures host, IReadOnlyList<string> generators)
+    {
+        string F(double v) => v.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+        sb.AppendLine().AppendLine($"Load generators: {(generators.Count == 0 ? "none" : string.Join(", ", generators))}.");
+        sb.AppendLine().AppendLine($"CPU (share of the whole PC, sampled every second, {host.Samples:N0} samples): the harness averaged {F(host.HarnessCpuAvg)}% (p95 {F(host.HarnessCpuP95)}%, max {F(host.HarnessCpuMax)}%); " +
+            $"the PC averaged {F(host.PcCpuAvg)}% (p95 {F(host.PcCpuP95)}%, max {F(host.PcCpuMax)}%)" +
+            (host.ServerCpuAvg is { } s ? $"; the server ({host.ServerProcess}) averaged {F(s)}%." : "."));
+        foreach (var n in host.Notes) sb.AppendLine().AppendLine($"> {n}");
+    }
+
     private static void AppendServer(System.Text.StringBuilder sb, ServerFigures server)
     {
         string F(double? v) => v is { } x ? x.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) : "–";
@@ -214,6 +246,7 @@ public static class LoadReportBuilder
         sb.AppendLine();
         sb.AppendLine($"## Load: {load.ScenarioId} {load.ScenarioName}");
         sb.AppendLine();
+        if (load.Pc is { } pc) AppendPc(sb, pc);
         sb.AppendLine($"{load.Clients} connections, {load.Actions:N0} timed actions over {F(load.Seconds)} s. Times are in milliseconds, measured by the client from inside the call.");
         if (load.HarnessOverloaded) sb.AppendLine().AppendLine($"> **Harness overloaded.** {load.OverloadReason}");
         sb.AppendLine();
@@ -259,6 +292,7 @@ public static class LoadReportBuilder
             sb.AppendLine().AppendLine("Notes:").AppendLine();
             foreach (var n in load.Notes) sb.AppendLine($"- {n}");
         }
+        if (load.Host is { } host) AppendHost(sb, host, load.Generators);
         if (load.Server is { } server) AppendServer(sb, server);
         if (load.CsvFile is not null) sb.AppendLine().AppendLine($"Every call ({load.CsvRows:N0} rows): `{load.CsvFile}` in the reports folder.");
     }

@@ -101,7 +101,7 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
     }
 
     /// <summary>Judges a run: one row for every limit that applies to the scenario.</summary>
-    public List<LoadLimitRow> Evaluate(string scenarioId, IReadOnlyList<LoadMemberRow> members, bool clientOnServerPc, ServerFigures? server = null, double runSeconds = 0)
+    public List<LoadLimitRow> Evaluate(string scenarioId, IReadOnlyList<LoadMemberRow> members, bool clientOnServerPc, ServerFigures? server = null, double runSeconds = 0, HostFigures? host = null)
     {
         var rows = new List<LoadLimitRow>();
         foreach (var l in Limits)
@@ -110,13 +110,20 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
             var limit = $"{(l.Percentile == 100 ? "max " : l.Percentile == 0 ? "" : "p" + l.Percentile + " ")}≤ {Fmt(l.Max)} {l.Unit}";
             if (l.Source != "client")
             {
-                if (l.Figure is null || server is null || server.Source == "none")
+                // The server's process CPU and working set can also be read from Windows (a COM server's process, or a local Alpaca server's), whatever the server reports.
+                FigureResult? fromHost = l.Figure switch
+                {
+                    "processCpu" when host?.ServerCpuAvg is { } cpu => new FigureResult(cpu, $"read from Windows: {host.ServerProcess}", false),
+                    "workingSetGrowth" when HostGrowth(host) is { } growth => new FigureResult(growth, $"read from Windows: {host!.ServerProcess}", false),
+                    _ => null
+                };
+                if (fromHost is null && (l.Figure is null || server is null || server.Source == "none"))
                 {
                     rows.Add(new(l.Id, l.Title, limit, null, LoadLimitRow.NotMeasured,
                         l.Figure is null ? $"needs the {l.Source}'s figures, which the harness doesn't read yet" : "the server gave no figures of its own"));
                     continue;
                 }
-                var figure = server.Resolve(l.Figure, runSeconds, l.Max);
+                var figure = fromHost ?? server!.Resolve(l.Figure!, runSeconds, l.Max);
                 if (figure.Value is not { } value)
                 {
                     rows.Add(new(l.Id, l.Title, limit, null, LoadLimitRow.NotMeasured, figure.Why));
@@ -142,6 +149,13 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
             rows.Add(new(l.Id, l.Title, limit, $"{Fmt(worst.Value)} {l.Unit}{(chosen.Count > 1 || l.Members[0] == "properties" ? " (" + worst.Member + ")" : "")}", status));
         }
         return rows;
+    }
+
+    /// <summary>Working set growth after the first hour, from the server process's own working set (per-minute points).</summary>
+    static double? HostGrowth(HostFigures? host)
+    {
+        var after = host?.Points.Where(x => x.ServerWorkingSetMb is > 0 && x.Seconds >= 3600).OrderBy(x => x.Seconds).ToList();
+        return after is { Count: >= 2 } ? (after[^1].ServerWorkingSetMb!.Value - after[0].ServerWorkingSetMb!.Value) / after[0].ServerWorkingSetMb!.Value * 100 : null;
     }
 
     static bool Selects(LoadLimit l, string member)
