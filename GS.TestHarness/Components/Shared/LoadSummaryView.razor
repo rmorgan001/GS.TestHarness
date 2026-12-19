@@ -121,6 +121,18 @@
         the PC averaged @F(host.PcCpuAvg)% (p95 @F(host.PcCpuP95)%, max @F(host.PcCpuMax)%)@(host.ServerCpuAvg is { } sc ? $"; the server ({host.ServerProcess}) averaged {F(sc)}%" : "").</p>
     @foreach (var n in host.Notes) { <p class="muted small">@n</p> }
 }
+@if (Summary.Emulator is { } emu)
+{
+    <h3>Mount emulator <small class="muted">@string.Join(", ", emu.Links)</small></h3>
+    <p class="small">It answered @emu.Commands.ToString("N0") commands and saw @emu.Pulses.ToString("N0") pulses (@emu.Matched.ToString("N0") matched to a PulseGuide call@(emu.Unseen > 0 ? $", {emu.Unseen:N0} calls it never saw" : "")).
+        @if (emu.Matched > 0)
+        {
+            <text> Pulse length error at the mount: p95 @F(emu.LengthErrorP95) ms, max @F(emu.LengthErrorMax) ms. Start delay (call to command): p50 @F(emu.StartDelayP50) ms, p95 @F(emu.StartDelayP95) ms, p99 @F(emu.StartDelayP99) ms, max @F(emu.StartDelayMax) ms.</text>
+        }
+    </p>
+    @foreach (var f in emu.Faults) { <p class="muted small">Fault: @f</p> }
+    @foreach (var n in emu.Notes) { <p class="muted small">@n</p> }
+}
 @if (Summary.Server is { } server)
 {
     <h3>Server figures <small class="muted">@server.Source</small></h3>

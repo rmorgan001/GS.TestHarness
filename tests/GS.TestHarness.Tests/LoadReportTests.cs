@@ -134,8 +134,7 @@ public sealed class LoadReportTests : IDisposable
         var scenario = LoadScenarios.Parse(Scenario).Scenario!;
         foreach (var args in new[]
         {
-            new LoadArgs { Scenario = "T", Follow = "1-RLT0001" },
-            new LoadArgs { Scenario = "T", Emulators = ["COM21:COM22"] }
+            new LoadArgs { Scenario = "T", Follow = "1-RLT0001" }
         })
             Assert.Equal(2, await LoadRun.RunAsync(new TestTarget(), Codebase.GSServer, new RunOptions(), args, scenario, store, null, GateDecision.Stop));
     }

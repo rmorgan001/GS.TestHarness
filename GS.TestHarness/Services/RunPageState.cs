@@ -1,4 +1,4 @@
-/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+﻿/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published
@@ -124,6 +124,7 @@ public sealed class RunPageState
     public bool LoadDisk { get; set; }
     public bool LoadDefender { get; set; }
     public string LoadUsb { get; set; } = "";
+    public string LoadEmulator { get; set; } = "";
 
     /// <summary>GS.Mounts slots to load, such as "1,2,3" (blank: the scenario's).</summary>
     public string LoadSlots { get; set; } = "";

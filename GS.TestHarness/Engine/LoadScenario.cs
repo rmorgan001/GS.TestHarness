@@ -115,6 +115,9 @@ public sealed record LoadEvent
 
     /// <summary>For a prompt: what the user is asked to do.</summary>
     public string? Text { get; init; }
+
+    /// <summary>For slowreply and silence: how long, in milliseconds.</summary>
+    public int? Ms { get; init; }
 }
 
 /// <summary>The load generators a scenario turns on.</summary>
@@ -158,7 +161,10 @@ public sealed record LoadScenario
 /// <summary>Reads and checks scenario files. A file that can't be run is refused with every reason, not run with part of it.</summary>
 public static class LoadScenarios
 {
-    public static readonly string[] EventKinds = ["drop", "stall", "reconnect", "sync", "ratechange", "prompt"];
+    /// <summary>Events for the mount emulator, not a client: slowreply (the next query is answered after "ms"), silence (no replies for "ms"), badreply (the next reply is garbled), unplug (the link goes away for good).</summary>
+    public static readonly string[] EmulatorEventKinds = ["slowreply", "silence", "badreply", "unplug"];
+
+    public static readonly string[] EventKinds = ["drop", "stall", "reconnect", "sync", "ratechange", "prompt", .. EmulatorEventKinds];
     public static readonly string[] PulseAxes = ["ra", "dec", "both"];
     public const int MaxPulseMs = 5000;
     public const double MaxHz = 100;
@@ -244,6 +250,11 @@ public static class LoadScenarios
             if (e.Do == "prompt")
             {
                 if (string.IsNullOrWhiteSpace(e.Text)) Bad($"{what}: a prompt needs its \"text\".");
+                continue;
+            }
+            if (EmulatorEventKinds.Contains(e.Do))
+            {
+                if (e.Do is "slowreply" or "silence" && e.Ms is not > 0) Bad($"{what}: \"ms\" must be given, more than 0.");
                 continue;
             }
             var target = s.Clients.FirstOrDefault(c => string.Equals(c.Name, e.Client, StringComparison.OrdinalIgnoreCase));

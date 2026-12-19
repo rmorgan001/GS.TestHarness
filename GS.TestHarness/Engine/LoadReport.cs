@@ -67,6 +67,9 @@ public sealed record LoadSummary
     /// <summary>What the server reported about itself (null: the run didn't ask).</summary>
     public ServerFigures? Server { get; init; }
 
+    /// <summary>What the mount emulator saw, at the mount's end of the link (null: no emulator).</summary>
+    public EmulatorFigures? Emulator { get; init; }
+
     /// <summary>The PC the run was made on.</summary>
     public PcInfo? Pc { get; init; }
 
@@ -103,6 +106,7 @@ public static class LoadReportBuilder
         HarnessLateMax = run.HarnessLate.MaxMs,
         Notes = run.Notes,
         Server = run.Server,
+        Emulator = run.Emulator,
         CsvFile = run.CsvPath is { } csv ? Path.GetFileName(csv) : null,
         CsvRows = run.CsvRows
     };
@@ -140,7 +144,7 @@ public static class LoadReportBuilder
         var summary = Summarise(scenario, run) with { Pc = pc, Host = host, Generators = [.. generators ?? []] };
         if (limits is not null)
         {
-            var rows = limits.Evaluate(scenario.Id, summary.Members, LoadLimitSet.IsSamePc(target), summary.Server, summary.Seconds, host);
+            var rows = limits.Evaluate(scenario.Id, summary.Members, LoadLimitSet.IsSamePc(target), summary.Server, summary.Seconds, host, summary.Emulator);
             foreach (var row in rows)
             {
                 var outcome = row.Status switch { LoadLimitRow.Pass => Outcome.Pass, LoadLimitRow.Fail => Outcome.Fail, _ => Outcome.Skipped };
@@ -205,6 +209,21 @@ public static class LoadReportBuilder
             $"the PC averaged {F(host.PcCpuAvg)}% (p95 {F(host.PcCpuP95)}%, max {F(host.PcCpuMax)}%)" +
             (host.ServerCpuAvg is { } s ? $"; the server ({host.ServerProcess}) averaged {F(s)}%." : "."));
         foreach (var n in host.Notes) sb.AppendLine().AppendLine($"> {n}");
+    }
+
+    private static void AppendEmulator(System.Text.StringBuilder sb, EmulatorFigures e)
+    {
+        string F(double v) => v.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture);
+        sb.AppendLine().AppendLine($"### Mount emulator ({string.Join(", ", e.Links)})").AppendLine();
+        sb.AppendLine($"The emulator answered {e.Commands:N0} commands and saw {e.Pulses:N0} pulses ({e.Matched:N0} matched to a PulseGuide call{(e.Unseen > 0 ? $", {e.Unseen:N0} calls it never saw" : "")}).").AppendLine();
+        if (e.Matched > 0)
+        {
+            sb.AppendLine("| Figure | p50 | p95 | p99 | Max |").AppendLine("|---|---:|---:|---:|---:|");
+            sb.AppendLine($"| Pulse length error at the mount (ms) | | {F(e.LengthErrorP95)} | | {F(e.LengthErrorMax)} |");
+            sb.AppendLine($"| Pulse start delay, call to command (ms) | {F(e.StartDelayP50)} | {F(e.StartDelayP95)} | {F(e.StartDelayP99)} | {F(e.StartDelayMax)} |");
+        }
+        foreach (var f in e.Faults) sb.AppendLine($"- Fault: {f}");
+        foreach (var n in e.Notes) sb.AppendLine($"- {n}");
     }
 
     private static void AppendServer(System.Text.StringBuilder sb, ServerFigures server)
@@ -293,6 +312,7 @@ public static class LoadReportBuilder
             foreach (var n in load.Notes) sb.AppendLine($"- {n}");
         }
         if (load.Host is { } host) AppendHost(sb, host, load.Generators);
+        if (load.Emulator is { } emulator) AppendEmulator(sb, emulator);
         if (load.Server is { } server) AppendServer(sb, server);
         if (load.CsvFile is not null) sb.AppendLine().AppendLine($"Every call ({load.CsvRows:N0} rows): `{load.CsvFile}` in the reports folder.");
     }

@@ -56,6 +56,13 @@ internal static class LoadRun
         var (target, server, options, args, scenario, store) = plan;
         var callTimeout = TimeSpan.FromSeconds(options.CallTimeoutSeconds);
         var length = args.Minutes is { } m ? TimeSpan.FromMinutes(m) : scenario.Length;
+        var emulatorSpecs = new List<EmulatorSpec>();
+        foreach (var text in args.Emulators)
+        {
+            var (spec, why) = EmulatorSpec.Parse(text);
+            if (spec is null) return new LoadOutcome { Failure = why, BadOptions = true };
+            emulatorSpecs.Add(spec);
+        }
         var slots = server == Codebase.GSMounts ? args.Slots ?? [.. scenario.Slots] : [];
 
         // The limits and the run to compare with, before anything connects: a bad file or reference is refused, not found out after a long run.
@@ -94,6 +101,17 @@ internal static class LoadRun
                 catch (Exception) { /* the run's own clients are released and reported below; this one only read the identity */ }
         }
 
+        // The mount emulators, listening before any client connects.
+        EmulatorSet? emulators = null;
+        if (emulatorSpecs.Count > 0)
+        {
+            status?.Invoke("Starting the mount emulator…");
+            try { emulators = await EmulatorSet.StartAsync(emulatorSpecs, token); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { return new LoadOutcome { Failure = ex.Message, BadOptions = true }; }
+            catch (OperationCanceledException) { return new LoadOutcome { StoppedAtGate = true }; }
+        }
+        await using var emulatorOwner = emulators;
+
         var id = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6];
         var csvPath = Path.Combine(store.Folder, id + ".csv");
         using var api = ApiLinkFor(target);
@@ -102,7 +120,8 @@ internal static class LoadRun
             {
                 Length = length, ClientScale = args.Clients ?? 1, AllowMotion = options.AllowMotion, CallTimeout = callTimeout, CsvPath = csvPath,
                 OnProgress = progress,
-                ServerFigures = new ServerFigureReader(api is null ? null : api.ReadAsync), ServerSampleInterval = SampleInterval
+                ServerFigures = new ServerFigureReader(api is null ? null : api.ReadAsync), ServerSampleInterval = SampleInterval,
+                Faults = emulators
             },
             (_, number) => OpenAsync(slots.Count > 1 ? target with { ProgId = GsMountsNames.DriverFor(slots[(number - 1) % slots.Count]) } : target, callTimeout));
         if (engine.Problem() is { } problem) return new LoadOutcome { Failure = problem, BadOptions = true };
@@ -138,6 +157,11 @@ internal static class LoadRun
         {
             host = await sampler.StopAsync();
             if (generators is not null) await generators.DisposeAsync();
+        }
+        if (emulators is not null)
+        {
+            try { result.Emulator = await emulators.FiguresAsync(result.PulseCalls); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { result.Notes.Add($"The mount emulator's figures couldn't be read: {AscomError.Describe(ex)}."); }
         }
         result.Notes.AddRange(generators?.Notes ?? []);
         if (host.PcCpuAvg > 90 && generatorPlan.CpuPercent == 0)
@@ -203,11 +227,6 @@ internal static class LoadRun
         if (args.Follow is not null)
         {
             Console.Error.WriteLine("--run Load: --follow isn't available yet (the follow-up tiers come in a later step).");
-            return 2;
-        }
-        if (args.Emulators.Count > 0)
-        {
-            Console.Error.WriteLine("--run Load: --emulator isn't available yet (the mount emulator comes in a later step).");
             return 2;
         }
 

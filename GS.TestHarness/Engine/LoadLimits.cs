@@ -101,7 +101,7 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
     }
 
     /// <summary>Judges a run: one row for every limit that applies to the scenario.</summary>
-    public List<LoadLimitRow> Evaluate(string scenarioId, IReadOnlyList<LoadMemberRow> members, bool clientOnServerPc, ServerFigures? server = null, double runSeconds = 0, HostFigures? host = null)
+    public List<LoadLimitRow> Evaluate(string scenarioId, IReadOnlyList<LoadMemberRow> members, bool clientOnServerPc, ServerFigures? server = null, double runSeconds = 0, HostFigures? host = null, EmulatorFigures? emulator = null)
     {
         var rows = new List<LoadLimitRow>();
         foreach (var l in Limits)
@@ -114,6 +114,9 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
                 FigureResult? fromHost = l.Figure switch
                 {
                     "processCpu" when host?.ServerCpuAvg is { } cpu => new FigureResult(cpu, $"read from Windows: {host.ServerProcess}", false),
+                    // The mount's own end of the link is the better witness of a pulse than the server's account of it.
+                    "pulseAccuracyP95" when emulator is { Matched: > 0 } => new FigureResult(emulator.LengthErrorP95, $"seen at the mount by the emulator, {emulator.Matched:N0} pulses", false),
+                    "pulseAccuracyMax" when emulator is { Matched: > 0 } => new FigureResult(emulator.LengthErrorMax, $"seen at the mount by the emulator, {emulator.Matched:N0} pulses", false),
                     "workingSetGrowth" when HostGrowth(host) is { } growth => new FigureResult(growth, $"read from Windows: {host!.ServerProcess}", false),
                     _ => null
                 };

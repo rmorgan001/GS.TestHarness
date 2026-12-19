@@ -304,7 +304,10 @@ else
                         <span>USB topology <small class="muted">written in the report</small></span>
                         <input type="text" @bind="_usb" @bind:after="SaveLoadChoices" disabled="@Runs.IsRunning" />
                     </label>
-                    <p class="muted small">The mount emulator comes in a later step.</p>
+                    <label class="mount-field" title="Puts the mount emulator at the far end of the mount's link: a virtual serial pair (com0com, not shipped), the server on the first port and the emulator on the second, or udp (or udp:11880) for a Wi-Fi mount. Several, separated by spaces, one for each slot. Leave empty for none.">
+                        <span>Mount emulator <small class="muted">COM21:COM22 or udp, empty for none</small></span>
+                        <input type="text" @bind="_emulator" @bind:after="SaveLoadChoices" disabled="@Runs.IsRunning" />
+                    </label>
                     @if (_loadError is { } loadError)
                     {
                         <p class="conformu-error">@loadError</p>
@@ -800,6 +803,7 @@ else
     private int _cpu;
     private bool _disk, _defender;
     private string _usb = "";
+    private string _emulator = "";
     private LoadScenario? _picked;
     private IReadOnlyList<string> _pickedProblems = [];
     private string? _loadError;
@@ -811,7 +815,7 @@ else
         _scenarios = [.. _loadFiles.List().Where(f => !f.Name.StartsWith("limits", StringComparison.OrdinalIgnoreCase))];
         _scenario = _scenarios.Any(f => f.Name == State.LoadScenario) ? State.LoadScenario : _scenarios.FirstOrDefault()?.Name;
         (_minutes, _clients, _slots) = (State.LoadMinutes, Math.Max(1, State.LoadClients), State.LoadSlots);
-        (_cpu, _disk, _defender, _usb) = (State.LoadCpu, State.LoadDisk, State.LoadDefender, State.LoadUsb);
+        (_cpu, _disk, _defender, _usb, _emulator) = (State.LoadCpu, State.LoadDisk, State.LoadDefender, State.LoadUsb, State.LoadEmulator);
         await PickScenarioAsync();
     }
 
@@ -831,7 +835,7 @@ else
         State.LoadMinutes = _minutes;
         State.LoadClients = Math.Max(1, _clients);
         State.LoadSlots = _slots;
-        (State.LoadCpu, State.LoadDisk, State.LoadDefender, State.LoadUsb) = (Math.Clamp(_cpu, 0, 100), _disk, _defender, _usb);
+        (State.LoadCpu, State.LoadDisk, State.LoadDefender, State.LoadUsb, State.LoadEmulator) = (Math.Clamp(_cpu, 0, 100), _disk, _defender, _usb, _emulator);
     }
 
     /// <summary>Checks the choices as the command line does, then runs the scenario through the same safety dialog as the other tests.</summary>
@@ -861,7 +865,8 @@ else
             }
         }
         var args = new LoadArgs { Scenario = scenario.Id, Minutes = _minutes, Clients = Math.Max(1, _clients), Slots = slots,
-            CpuPercent = Math.Clamp(_cpu, 0, 100), Disk = _disk, Defender = _defender, UsbTopology = string.IsNullOrWhiteSpace(_usb) ? null : _usb };
+            CpuPercent = Math.Clamp(_cpu, 0, 100), Disk = _disk, Defender = _defender, UsbTopology = string.IsNullOrWhiteSpace(_usb) ? null : _usb,
+            Emulators = _emulator.Split([' ', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) };
         if (_minutes is <= 0) { _loadError = "Minutes must be a whole number more than 0."; return; }
         if ((LoadCli.Check(args, codebase, options.Mount) ?? LoadCli.CheckScenario(scenario, options.AllowMotion, options.Mount)) is { } problem)
         {

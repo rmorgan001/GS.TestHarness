@@ -74,6 +74,12 @@ public sealed class LoadRunResult
     public List<LoadErrorKind> ErrorKinds { get; } = [];
     public Dictionary<string, LoadPulseStats> Pulses { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Every PulseGuide call: which axis, when it was made (the clock the emulator shares) and how long it asked for.</summary>
+    public List<PulseCall> PulseCalls { get; } = [];
+
+    /// <summary>What the mount emulator saw (null: no emulator).</summary>
+    public EmulatorFigures? Emulator { get; set; }
+
     /// <summary>Scheduled calls skipped because an earlier one overran their time, by client name.</summary>
     public Dictionary<string, long> MissedTicks { get; } = new(StringComparer.Ordinal);
 

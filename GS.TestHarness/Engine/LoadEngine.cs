@@ -52,6 +52,9 @@ public sealed record LoadRunOptions
 
     public TimeSpan ServerSampleInterval { get; init; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>The mount emulator's faults, set off at the times the scenario's slowreply, silence, badreply and unplug events give; null where there is no emulator.</summary>
+    public IEmulatorFaults? Faults { get; init; }
+
     /// <summary>Told about twice a second while the run is going (on a pool thread).</summary>
     public Action<LoadProgress>? OnProgress { get; init; }
 }
@@ -153,6 +156,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             var clock = Stopwatch.StartNew();
             go.Set();
             using var finished = new CancellationTokenSource();
+            var faults = RunFaultsAsync(result, finished.Token, token);
             var ticker = options.OnProgress is null ? Task.CompletedTask : Task.Run(async () =>
             {
                 try
@@ -182,6 +186,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             });
             await Task.Run(() => { foreach (var t in threads) t.Join(); }, CancellationToken.None);
             finished.Cancel();
+            await faults;
             await ticker;
             await sampler;
             if (options.ServerFigures is { } last)
@@ -209,6 +214,33 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             }
         }
         return result;
+    }
+
+    // The emulator's faults, each at its time. Without an emulator they are said to have been skipped.
+    private async Task RunFaultsAsync(LoadRunResult result, CancellationToken stop, CancellationToken run)
+    {
+        var events = scenario.Events.Where(e => LoadScenarios.EmulatorEventKinds.Contains(e.Do)).OrderBy(e => e.At.Value).ToList();
+        if (events.Count == 0) return;
+        if (options.Faults is null)
+        {
+            result.Notes.Add($"{events.Count} emulator event(s) were skipped: the run has no mount emulator (--emulator).");
+            return;
+        }
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            foreach (var e in events)
+            {
+                var wait = e.At.Value - clock.Elapsed;
+                if (wait > TimeSpan.Zero) await Task.Delay(wait, stop);
+                var kind = e.Do switch { "slowreply" => "slow", "badreply" => "corrupt", var other => other };
+                await options.Faults.FaultAsync(kind, e.Ms ?? 0);
+                result.Notes.Add($"Emulator: {e.Do}{(e.Ms is { } ms ? " " + ms + " ms" : "")} at {e.At}.");
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { result.Notes.Add($"An emulator event failed: {AscomError.Describe(ex)}."); }
+        _ = run;
     }
 
     // ---------- Opening and closing ----------
@@ -279,6 +311,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                 all.Pulses += pulses.Pulses;
                 all.Error.Add(pulses.Error);
             }
+            result.PulseCalls.AddRange(c.PulseCalls);
             result.MissedTicks[c.Spec.Name] = result.MissedTicks.GetValueOrDefault(c.Spec.Name) + c.Missed;
             result.HungByClient[c.Spec.Name] = result.HungByClient.GetValueOrDefault(c.Spec.Name) + c.Hung;
             result.HarnessLate.Add(c.HarnessLate);
@@ -309,6 +342,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         public Dictionary<string, LoadMemberStats> Stats { get; } = new(StringComparer.Ordinal);
         public Dictionary<(string, string), (long Count, string First)> ErrorKinds { get; } = [];
         public Dictionary<string, LoadPulseStats> Pulses { get; } = new(StringComparer.Ordinal);
+        public List<PulseCall> PulseCalls { get; } = [];
         public LoadHistogram HarnessLate { get; } = new();
         public List<string> Notes { get; } = [];
         public long Missed, Hung, Actions, LateActions, Errors;
@@ -469,6 +503,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         var ms = random.Next(pulse.Ms[0], pulse.Ms[1] + 1);
 
         var sent = Stopwatch.GetTimestamp();
+        c.PulseCalls.Add(new PulseCall(onRa, sent, ms));
         var timed = Call(c, "PulseGuide", t => { t.PulseGuide(direction, ms); return 0; }, due, csv, token);
         if (!timed.Succeeded) return;
         // Watch IsPulseGuiding every 10 ms to time the pulse as this client sees it (the call may return at once, or only at the end).
