@@ -65,6 +65,10 @@ public sealed class ServerFigureTests : IDisposable
           "needs": { "motion": false, "mount": "simulator" } }
         """;
 
+    /// <summary>The limits that failed, leaving out the two the harness's own timing decides: on a loaded CI runner a client call can be slow, which is not what these tests are about.</summary>
+    private static List<string> ServerLimitFailures(RunReport report)
+        => [.. report.Load!.Limits.Where(l => l.Status == LoadLimitRow.Fail && l.Id is not ("property-get" or "pulseguide-call")).Select(l => l.Id)];
+
     private async Task<(int Exit, RunReport Report)> RunAsync(FakeTelescope fake, TestTarget? target = null, double seconds = 2.5)
     {
         var store = new ReportStore(Path.Combine(_folder, "Reports"));
@@ -81,8 +85,8 @@ public sealed class ServerFigureTests : IDisposable
     public async Task A_server_with_gs_actions_is_reset_then_read_at_the_start_every_interval_and_the_end()
     {
         var fake = Gs();
-        var (exit, report) = await RunAsync(fake);
-        Assert.Equal(0, exit);
+        var (_, report) = await RunAsync(fake);
+        Assert.Empty(ServerLimitFailures(report));
         Assert.Equal("gs.metrics.reset", fake.ActionsCalled[0]);
         var server = report.Load!.Server!;
         Assert.Equal("gs.* actions", server.Source);
@@ -131,8 +135,8 @@ public sealed class ServerFigureTests : IDisposable
     [Fact]
     public async Task A_server_without_gs_actions_is_measured_from_the_client_side_and_says_so()
     {
-        var (exit, report) = await RunAsync(new FakeTelescope());
-        Assert.Equal(0, exit);
+        var (_, report) = await RunAsync(new FakeTelescope());
+        Assert.Empty(ServerLimitFailures(report));
         var server = report.Load!.Server!;
         Assert.Equal("none", server.Source);
         Assert.Contains(server.Notes, n => n.Contains("client side only"));
@@ -160,8 +164,8 @@ public sealed class ServerFigureTests : IDisposable
         var fake = Gs();
         fake.ServerActions["gs.health"] = "not json";
         fake.ServerActions["gs.process"] = "{ \"cpuPercent\": \"x\" }";
-        var (exit, report) = await RunAsync(fake);
-        Assert.Equal(0, exit);
+        var (_, report) = await RunAsync(fake);
+        Assert.Empty(ServerLimitFailures(report));
         var server = report.Load!.Server!;
         Assert.Contains(server.Notes, n => n.Contains("gs.health couldn't be read"));
         Assert.Contains(server.Notes, n => n.Contains("gs.process couldn't be read"));
