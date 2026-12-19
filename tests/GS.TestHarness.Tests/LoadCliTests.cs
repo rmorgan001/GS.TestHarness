@@ -43,7 +43,7 @@ public class LoadCliTests
 
     [Theory]
     [InlineData("--progid ASCOM.GS.Mount1.Telescope", Codebase.GSMounts)]
-    [InlineData("--progid ascom.gs.mounts.Telescope3", Codebase.GSMounts)]
+    [InlineData("--progid ascom.gs.mount3.Telescope", Codebase.GSMounts)]
     [InlineData("--progid ASCOM.GS.Sky.Telescope", Codebase.GSServer)]
     [InlineData("--host localhost --port 31416 --device 0", Codebase.GreenSwampAlpaca)]
     public void A_progid_is_a_COM_driver_and_a_host_is_an_Alpaca_server(string line, Codebase expected)

@@ -179,16 +179,14 @@ public sealed class ServerFigureTests : IDisposable
         Assert.Null(Make().Resolve("somethingNew", 1, 1).Value);
     }
 
-    [Theory]
-    [InlineData("ASCOM.GS.Mount3.Telescope", 3, "ASCOM.GS.Mount5.Telescope", "GS.Mount3.MountApi")]
-    [InlineData("ASCOM.GS.Mounts.Telescope3", 3, "ASCOM.GS.Mounts.Telescope5", "GS.Mounts.MountApi3")]
-    public void Both_styles_of_GS_Mounts_names_are_understood_and_a_slot_keeps_its_style(string progId, int slot, string forSlot5, string firstApi)
+    [Fact]
+    public void GS_Mounts_names_are_ASCOM_GS_MountN_Telescope_and_GS_MountN_MountApi()
     {
-        Assert.Equal(slot, GsMountsNames.SlotOf(progId));
-        Assert.True(GsMountsNames.IsDriver(progId));
-        Assert.Equal(forSlot5, GsMountsNames.DriverFor(progId, 5));
-        Assert.Equal(firstApi, GsMountsNames.ApiProgIds(progId)[0]);
-        Assert.Equal(2, GsMountsNames.ApiProgIds(progId).Count);
+        Assert.Equal(3, GsMountsNames.SlotOf("ASCOM.GS.Mount3.Telescope"));
+        Assert.True(GsMountsNames.IsDriver("ASCOM.GS.Mount3.Telescope"));
+        Assert.Equal("ASCOM.GS.Mount5.Telescope", GsMountsNames.DriverFor(5));
+        Assert.Equal(["GS.Mount3.MountApi"], GsMountsNames.ApiProgIds("ASCOM.GS.Mount3.Telescope"));
+        Assert.False(GsMountsNames.IsDriver("ASCOM.GS.Mounts.Telescope3")); // the earlier name is not used
     }
 
     [Fact]

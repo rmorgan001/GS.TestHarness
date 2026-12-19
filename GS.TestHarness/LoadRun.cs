@@ -104,7 +104,7 @@ internal static class LoadRun
                 OnProgress = progress,
                 ServerFigures = new ServerFigureReader(api is null ? null : api.ReadAsync), ServerSampleInterval = SampleInterval
             },
-            (_, number) => OpenAsync(slots.Count > 1 ? target with { ProgId = GsMountsNames.DriverFor(target.ProgId, slots[(number - 1) % slots.Count]) } : target, callTimeout));
+            (_, number) => OpenAsync(slots.Count > 1 ? target with { ProgId = GsMountsNames.DriverFor(slots[(number - 1) % slots.Count]) } : target, callTimeout));
         if (engine.Problem() is { } problem) return new LoadOutcome { Failure = problem, BadOptions = true };
 
         // The load generators start first, and the host's CPU is sampled from the moment the clients begin.
