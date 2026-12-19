@@ -248,6 +248,10 @@ public static class TestNumbers
         (1211, "Clients.ReleaseWithoutDisconnect"),
         (1212, "Clients.ConnectedMeansAnswers"),
         (1213, "retired:Common.DeviceState.Epoch"), // removed: the epoch of DeviceState's RA/Dec is not checked
+        (1214, "Load.Run"),
+        (1215, "Load.HarnessOverloaded"),
+        (1216, "Load.Errors"),
+        (1217, "Load.Hung"),
         (2001, "Diagnose.Readings"),
         (2002, "Diagnose.PulseGuide.{axis}"),
         (2003, "Diagnose.{member}"),

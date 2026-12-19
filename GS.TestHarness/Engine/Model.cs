@@ -455,6 +455,9 @@ public sealed record RunReport
 
     public List<CheckResult> Results { get; init; } = [];
 
+    /// <summary>What a Load test run measured (percentiles per member, errors, notes); null for every other test.</summary>
+    public LoadSummary? Load { get; init; }
+
     /// <summary>The most the failed tests' weights could add up to before a chained run stopped a tier (<see cref="TestWeights.Limit"/> at the time); null in an older report.</summary>
     public int? WeightLimit { get; init; }
 

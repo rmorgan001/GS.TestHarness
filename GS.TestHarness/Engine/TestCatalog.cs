@@ -116,6 +116,7 @@ public static class TestCatalog
         new("ConformU", "Following up a ConformU log: each problem it found, reproduced or not, and generated checks for members no other group covers.", "Only in a run started from a ConformU log"),
         new("Performance", "How quickly the run's calls answered.", "Always"),
         new("Disconnected", "Disconnecting, and what a disconnected device must refuse.", "Unless disconnected checks are turned off"),
+        new("Load", "The Load test: a scenario's clients timed from the client side, and what that shows.", "Only in a Load test run"),
     ];
 
     // Shorthand for the entries below.
@@ -143,6 +144,12 @@ public static class TestCatalog
             E("{group}", "CommunicationLost", "Stop cleanly when the device goes away, instead of failing every remaining check.", "After connecting, a call that fails with a lost-connection error (COM RPC server unavailable or disconnected, Alpaca connection refused or reset), or three timeouts in a row, is followed by a short Connected read to confirm the device has gone.", "Error, with the last call's error and the confirming read's error. The groups that need the device are skipped; Performance still summarises the run; the findings so far are kept.", "Harness"),
             E("{group}", "Unexpected", "Record a check that crashed.", "Any unexpected exception inside a group is caught.", "Error, with the exception; the remaining groups still run.", "Harness"),
             E("{group}", "Gate", "Ask before the mount moves when something looks unsafe.", "Before the first group that moves the mount, collects the problems found so far with the position, time, site and pointing, and whether the mount is already slewing, parked or away from home.", "Nothing is recorded if there is nothing to warn about. Otherwise the user chooses Proceed (Warning recorded), Skip (the moving groups are skipped; Info) or Stop (the run ends; Info).", "Harness"),
+
+            // ---------- Load ----------
+            E("Load", "Run", "Say what a Load run did: the scenario, how many connections and calls, and for how long.", "The run's own counts.", "Info.", "Harness"),
+            E("Load", "HarnessOverloaded", "Say when the harness itself fell behind, so its timings aren't blamed on the server.", "A call counts as harness-late when it began more than 50 ms after it was due while the client had finished its previous call.", "Fail when 1% or more of the calls were harness-late.", "Harness"),
+            E("Load", "Errors", "Calls under load must not fail.", "Every call's error is counted by member and kind, with the first message.", "Fail for a member with any failed call.", "Harness"),
+            E("Load", "Hung", "Calls under load must answer.", "A call that doesn't answer within the call timeout is hung.", "Error for a member with any hung call.", "Harness"),
 
             // ---------- Connection ----------
             E("Connection", "Connected.Read", "Connected must always be readable.", "Reads Connected before connecting.", "Pass if it reads; Fail on an error (Error and the run stops if the device can't be reached).", "V4"),

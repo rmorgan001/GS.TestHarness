@@ -1,4 +1,4 @@
-/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+﻿/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published
@@ -238,6 +238,9 @@ public sealed class ReportStore(string folder)
     {
         var path = PathOf(id);
         if (File.Exists(path)) File.Delete(path);
+        // A Load run's CSV of every call sits beside its report.
+        var csv = Path.ChangeExtension(path, ".csv");
+        if (File.Exists(csv)) File.Delete(csv);
     }
 
     /// <summary>
@@ -247,7 +250,7 @@ public sealed class ReportStore(string folder)
     public static string ToMarkdown(RunReport r, bool includePasses = false, ConformUSummary? conformU = null)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"# ASCOM compliance: {r.Label}");
+        sb.AppendLine(r.Kind == TestKind.Load ? $"# Load test: {r.Label}" : $"# ASCOM compliance: {r.Label}");
         sb.AppendLine();
         sb.AppendLine($"- Report: {r.Reference} ({r.Id})");
         sb.AppendLine($"- Target: {r.Target.Display}");
@@ -272,6 +275,8 @@ public sealed class ReportStore(string folder)
             sb.AppendLine();
             sb.Append(conformU.ToMarkdown());
         }
+
+        if (r.Load is not null) LoadReportBuilder.AppendMarkdown(sb, r.Load);
 
         foreach (var outcome in new[] { Outcome.Fail, Outcome.Error, Outcome.Warning })
         {

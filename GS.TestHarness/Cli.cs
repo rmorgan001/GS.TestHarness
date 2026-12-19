@@ -130,6 +130,15 @@ public static class Cli
             }
         };
 
+        // --gate stop|skip|proceed: what to do when something looks unsafe before the mount moves (nobody can be asked here).
+        // Stop is the default.
+        var gatePolicy = Value("--gate")?.ToLowerInvariant() switch
+        {
+            "proceed" => GateDecision.Proceed,
+            "skip" => GateDecision.Skip,
+            _ => GateDecision.Stop
+        };
+
         // --run Load: the Load test's own options, checked against the server and the mount.
         if (isLoad)
         {
@@ -152,9 +161,7 @@ public static class Cli
                 return 2;
             }
             if (Flag("--dry-run")) return LoadDryRun(target, server, options, loadArgs, scenario);
-            // The engine comes in a later step: say so, rather than run something else.
-            Console.Error.WriteLine("--run Load: the Load test's engine isn't built yet; only --dry-run works so far.");
-            return 1;
+            return await LoadRun.RunAsync(target, server, options, loadArgs, scenario, store, Value("--md"), gatePolicy);
         }
 
         // --conformu <log>: follow up a ConformU debug log (as the ConformU Debug Log Test): only its problem members,
@@ -218,12 +225,6 @@ public static class Cli
 
         // --gate stop|skip|proceed: what to do when something looks unsafe before the mount moves (nobody can be asked here).
         // Stop is the default.
-        var gatePolicy = Value("--gate")?.ToLowerInvariant() switch
-        {
-            "proceed" => GateDecision.Proceed,
-            "skip" => GateDecision.Skip,
-            _ => GateDecision.Stop
-        };
 
         // --dry-run: say what the run would do and stop, without connecting to the mount or moving anything.
         if (Flag("--dry-run")) return DryRun(target, options, conformU is not null, gatePolicy);
@@ -369,7 +370,7 @@ public static class Cli
     /// The answer to the warnings before the mount moves, with no one to ask: the --gate policy (Stop by default). They are
     /// printed first so the log says why.
     /// </summary>
-    private static GateDecision GateAnswer(IReadOnlyList<string> warnings, GateDecision policy)
+    internal static GateDecision GateAnswer(IReadOnlyList<string> warnings, GateDecision policy)
     {
         Console.WriteLine("Warnings before the mount moves:");
         foreach (var w in warnings) Console.WriteLine($"  • {w}");
