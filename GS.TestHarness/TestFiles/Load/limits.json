@@ -3,7 +3,7 @@
   // Source "client" is measured from the harness's own timings; the others from the server's own figures (the gs.* actions) named by "figure". A figure the harness can't read yet is "not measured".
   "limits": [
     { "id": "property-get", "title": "Property get, client on the same PC", "source": "client", "measure": "service", "members": ["properties"], "percentile": 99, "max": 10, "samePc": true },
-    { "id": "pulseguide-call", "title": "PulseGuide call, client on the same PC", "source": "client", "measure": "service", "members": ["PulseGuide"], "percentile": 99, "max": 15, "samePc": true },
+    { "id": "pulseguide-call", "title": "PulseGuide call (waits for the start reply), client on the same PC", "source": "client", "measure": "service", "members": ["PulseGuide"], "percentile": 99, "max": 100, "samePc": true },
     { "id": "health", "figure": "health", "percentile": 0, "title": "Health checks: amber for no more than 1% of the run, none red", "source": "health", "max": 1, "unit": "%" },
     { "id": "pulse-dispatch-p99", "figure": "pulseDispatchP99", "title": "Pulse dispatch inside the server", "source": "server", "percentile": 99, "max": 5 },
     { "id": "pulse-dispatch-max", "figure": "pulseDispatchMax", "title": "Pulse dispatch inside the server, worst", "source": "server", "percentile": 100, "max": 20 },

@@ -6,6 +6,9 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+### Changed
+- **The PulseGuide call limit is now p99 ≤ 100 ms (was 15 ms).** A PulseGuide call returns once the mount's start reply arrives, so it includes the serial link; on the simulator it takes about 25 ms. The performance plan judges the server's own dispatch time (p99 ≤ 5 ms), which is unchanged.
+
 ## [1.5.1] - 2026-12-19
 
 ### Fixed
