@@ -27,6 +27,7 @@ namespace GS.TestHarness;
 ///                [--mount simulator|real]
 ///                [--source C:\src\GSServer | https://github.com/owner/repo] [--conformu ConformU-debug-log.txt] [--follow 1-RAC0012 | 1-RCU0012] [--md report.md]
 /// GS.TestHarness --run COM [--progid ASCOM.GS.Sky.Telescope] [--motion] ...
+/// GS.TestHarness --run Load (--progid ASCOM.GS.Mounts.Telescope1 | --host localhost --port 31416 --device 0) --scenario S5 [--minutes n] [--slots 1,2] [--dry-run] ...
 /// </code>
 /// The report is saved like a run from the web page. Exit code: 0 no failures, 1 failures or errors, 2 bad arguments.
 /// </summary>
@@ -44,16 +45,30 @@ public static class Cli
         bool Flag(string name) => args.Contains(name, StringComparer.OrdinalIgnoreCase);
 
         // The kind of server decides the transport: COM (also GSServer) or Alpaca (also GreenSwampAlpaca).
-        Codebase? kind = Value("--run")?.ToLowerInvariant() switch
+        // --run Load is not a transport: the server is the --progid (a COM driver) or the --host (an Alpaca server).
+        var isLoad = string.Equals(Value("--run"), "load", StringComparison.OrdinalIgnoreCase);
+        Codebase? kind;
+        if (isLoad)
         {
-            "com" => Codebase.GSServer,
-            "alpaca" => Codebase.GreenSwampAlpaca,
-            var v when Enum.TryParse<Codebase>(v, true, out var named) => named,
-            _ => null
-        };
+            var (loadServer, serverProblem) = LoadCli.ServerOf(Value);
+            if (serverProblem is not null)
+            {
+                Console.Error.WriteLine($"--run Load: {serverProblem}");
+                return 2;
+            }
+            kind = loadServer;
+        }
+        else
+            kind = Value("--run")?.ToLowerInvariant() switch
+            {
+                "com" => Codebase.GSServer,
+                "alpaca" => Codebase.GreenSwampAlpaca,
+                var v when Enum.TryParse<Codebase>(v, true, out var named) => named,
+                _ => null
+            };
         if (kind is not { } server)
         {
-            Console.Error.WriteLine("--run must be followed by COM (a COM driver) or Alpaca (an Alpaca Server).");
+            Console.Error.WriteLine("--run must be followed by COM (a COM driver), Alpaca (an Alpaca Server) or Load (the Load test).");
             return 2;
         }
 
@@ -114,6 +129,22 @@ public static class Cli
                 _ => Hemisphere.Unknown
             }
         };
+
+        // --run Load: the Load test's own options, checked against the server and the mount.
+        if (isLoad)
+        {
+            var (loadArgs, loadProblem) = LoadCli.Parse(Value, Flag, args);
+            loadProblem ??= loadArgs is null ? null : LoadCli.Check(loadArgs, server, options.Mount);
+            if (loadArgs is null || loadProblem is not null)
+            {
+                Console.Error.WriteLine($"--run Load: {loadProblem}");
+                return 2;
+            }
+            if (Flag("--dry-run")) return LoadDryRun(target, server, options, loadArgs);
+            // The engine comes in a later step: say so, rather than run something else.
+            Console.Error.WriteLine("--run Load: the Load test's engine isn't built yet; only --dry-run works so far.");
+            return 1;
+        }
 
         // --conformu <log>: follow up a ConformU debug log (as the ConformU Debug Log Test): only its problem members,
         // with the ConformU verdicts and diagnoses.
@@ -187,6 +218,22 @@ public static class Cli
         if (Flag("--dry-run")) return DryRun(target, options, conformU is not null, gatePolicy);
 
         return await RunOneAsync(target, options, locator, store, Value("--md"), gatePolicy, conformU, followsUp);
+    }
+
+    /// <summary>--run Load --dry-run: what was understood from the command line. Nothing is connected or moved.</summary>
+    private static int LoadDryRun(TestTarget target, Codebase server, RunOptions options, LoadArgs load)
+    {
+        Console.WriteLine($"Dry run of the Load test for {target.Display}: nothing is connected and the mount is not moved.");
+        Console.WriteLine($"Server: {server.ServerDescription()}{(server == Codebase.GSMounts ? " (GS.Mounts)" : "")}.");
+        Console.WriteLine($"Scenario: {load.ScenarioId}{(load.IsBuiltIn ? "" : " (file)")}" +
+                          $"{(load.Minutes is { } m ? $", {m} minutes" : ", its own length")}" +
+                          $"{(load.Clients is { } c ? $", client counts x{c}" : "")}.");
+        if (load.Slots is { } slots)
+            Console.WriteLine("Slots: " + string.Join(", ", slots.Select(n => $"ASCOM.GS.Mounts.Telescope{n}")) + ".");
+        Console.WriteLine($"Load generators: CPU {load.CpuPercent}%, disk {(load.Disk ? "on" : "off")}; " +
+                          (load.Emulators.Count > 0 ? $"mount emulator on {string.Join(", ", load.Emulators)}." : "no mount emulator."));
+        Console.WriteLine($"Motion {(options.AllowMotion ? "on" : "off")}, mount {options.Mount.ToString().ToLowerInvariant()}.");
+        return 0;
     }
 
     private static async Task<int> RunOneAsync(TestTarget target, RunOptions options, SourceLocator locator,
