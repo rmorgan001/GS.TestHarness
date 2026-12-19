@@ -145,6 +145,8 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                     clients.Add(new ClientRun(spec, i, spec.Count * options.ClientScale, await OpenAndConnectAsync(spec, number++)));
             result.Clients = clients.Count + 1;
 
+            await TurnTrackingOnAsync(result, clients);
+
             // One thread per client, started and waiting before the run begins.
             var go = new ManualResetEventSlim(false);
             long start = 0, end = 0;
@@ -448,6 +450,30 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
     }
 
     /// <summary>Stops any slew, puts tracking back, and releases every client, on finish, cancel and failure alike.</summary>
+    /// <summary>A mount that isn't tracking refuses every PulseGuide, so a client that pulses finds it off, turns it on and notes that, for the end of the run to put back.</summary>
+    private async Task TurnTrackingOnAsync(LoadRunResult result, List<ClientRun> clients)
+    {
+        foreach (var client in clients.Where(c => c.Spec.Pulse is not null))
+        {
+            try
+            {
+                if (await client.Session.RunAsync(t => t.Tracking, options.CallTimeout)) continue;
+                if (!await client.Session.RunAsync(t => t.CanSetTracking, options.CallTimeout))
+                {
+                    result.Notes.Add($"{client.Spec.Name} {client.Instance + 1}: the mount isn't tracking and can't be told to, so its pulses will be refused.");
+                    continue;
+                }
+                await client.Session.RunAsync(t => t.Tracking = true, options.CallTimeout);
+                client.TurnedTrackingOn = true;
+                result.Notes.Add($"{client.Spec.Name} {client.Instance + 1}: the mount wasn't tracking, so tracking was turned on for the run.");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                result.Notes.Add($"{client.Spec.Name} {client.Instance + 1}: tracking couldn't be checked or turned on ({AscomError.Describe(ex)}).");
+            }
+        }
+    }
+
     private async Task CleanUpAsync(LoadRunResult result, List<ClientRun> clients, ITimedTelescopeSession? control, (bool Tracking, bool Known) startTracking)
     {
         if (control is not null)
@@ -471,6 +497,14 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 result.Notes.Add($"The mount couldn't be put back as it was: {AscomError.Describe(ex)}. Check it.");
+            }
+        }
+        foreach (var client in clients.Where(c => c.TurnedTrackingOn))
+        {
+            try { await client.Session.RunAsync(t => t.Tracking = false, options.CallTimeout); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                result.Notes.Add($"Tracking couldn't be turned back off after {client.Spec.Name} {client.Instance + 1}: {AscomError.Describe(ex)}. Check the mount.");
             }
         }
         foreach (var session in clients.Select(c => c.Session).Concat(control is null ? [] : [control]))
@@ -539,6 +573,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         public long PreviousEnd; // when this client's last action finished (Stopwatch ticks)
         public long StartTicks; // when the run began
         public bool PulseOnRa = true;
+        public bool TurnedTrackingOn; // the run turned tracking on for this client's mount, so it puts it back off
         public List<LoadOutage> Outages { get; } = [];
         private double? _failingSince;
 

@@ -1,4 +1,4 @@
-/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+﻿/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published
@@ -43,6 +43,32 @@ public sealed class LoadEngineTests : IDisposable
             (_, number) => Task.FromResult<ITimedTelescopeSession>(new DirectSession(fake, number))) { AfterWake = afterWake };
 
     private const string Readers = """[ { "name": "reader", "count": 2, "read": ["RightAscension", "Declination"], "hz": 10 } ]""";
+
+    [Fact]
+    public async Task A_mount_that_isnt_tracking_is_turned_on_for_a_pulsing_run_and_put_back_off()
+    {
+        var fake = new FakeTelescope();
+        fake.Connect();
+        fake.Tracking = false;
+        var scenario = Scenario(1, """[ { "name": "guider", "count": 1, "pulse": { "every": "250ms", "axes": "both", "ms": [20, 60] } } ]""", motion: true);
+        var result = await Engine(fake, scenario).RunAsync(CancellationToken.None);
+        Assert.True(result.Members["PulseGuide"].Calls > 0);
+        Assert.Equal(0, result.Members["PulseGuide"].Errors); // refused while not tracking, so tracking was on
+        Assert.Contains(result.Notes, n => n.Contains("tracking was turned on"));
+        fake.Connect(); // the run released it
+        Assert.False(fake.Tracking); // and put back as it was
+    }
+
+    [Fact]
+    public async Task A_mount_that_is_tracking_is_left_alone()
+    {
+        var fake = new FakeTelescope();
+        var scenario = Scenario(1, """[ { "name": "guider", "count": 1, "pulse": { "every": "250ms", "axes": "both", "ms": [20, 60] } } ]""", motion: true);
+        var result = await Engine(fake, scenario).RunAsync(CancellationToken.None);
+        Assert.DoesNotContain(result.Notes, n => n.Contains("tracking was turned on"));
+        fake.Connect();
+        Assert.True(fake.Tracking);
+    }
 
     [Fact]
     public async Task Readers_are_timed_on_a_schedule_and_each_member_is_counted()
