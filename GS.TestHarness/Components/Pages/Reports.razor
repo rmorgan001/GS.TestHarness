@@ -46,7 +46,7 @@ else
     // The list shows the picked run group's reports, or every report when none is picked.
     var listed = Visible;
     var all = listed.Count > 0 && listed.All(r => _checked.Contains(r.Id));
-    var prefix = Kind switch { TestKind.Load => RunPageState.LoadPrefix, TestKind.ConformU => RunPageState.ConformUPrefix, _ => "" };
+    var prefix = RunPageState.PrefixOf(Kind);
     @* Run groups: a tier 1 report with the deeper reports that followed it up. Picking one makes Reviews and Summary show it. *@
     <section class="card run-groups">
         <h2>Run groups</h2>
@@ -84,11 +84,8 @@ else
         {
             <div class="rg-open">
                 <span>Reviews and Summary now show <b>@picked.Root.Reference</b>.</span>
-                @if (Kind != TestKind.Load)
-                {
-                    <a class="btn" href="@(prefix)recommendations"><Icon Kind="Lightbulb" Size="16" /> Open Reviews</a>
-                    <a class="btn" href="@(prefix)ai-summary"><Icon Kind="Lightbulb" Size="16" /> Open Summary</a>
-                }
+                <a class="btn" href="@(prefix)recommendations"><Icon Kind="Lightbulb" Size="16" /> Open Reviews</a>
+                <a class="btn" href="@(prefix)ai-summary"><Icon Kind="Lightbulb" Size="16" /> Open Summary</a>
             </div>
         }
     </section>

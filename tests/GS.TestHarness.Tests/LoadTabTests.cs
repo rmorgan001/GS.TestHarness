@@ -97,6 +97,25 @@ public sealed class LoadTabTests : IDisposable
     }
 
     [Fact]
+    public void A_load_runs_failed_findings_become_reviews_and_summary_areas_in_its_own_list()
+    {
+        var report = new RunReport
+        {
+            Id = "L1", Test = TestKind.Load, Target = Target, Options = new RunOptions(), Started = DateTimeOffset.Now,
+            Results =
+            {
+                new CheckResult { Id = "Load.Errors", Group = "Load", Member = "PulseGuide", Outcome = Outcome.Fail, Message = "12 calls failed" },
+                new CheckResult { Id = "Load.Run", Group = "Load", Member = "Run", Outcome = Outcome.Info, Message = "ran" }
+            }
+        };
+        var runs = RunPageState.Shown([report], TestKind.Load);
+        var set = RecommendationBuilder.Build(runs);
+        Assert.Contains(set.Recommendations, r => r.Id == "Load.Errors" && r.Member == "PulseGuide");
+        Assert.NotNull(RunGroups.Find(RunGroups.Build(runs), RunGroups.Build(runs)[0].Key));
+        Assert.Equal("load/", RunPageState.PrefixOf(TestKind.Load));
+    }
+
+    [Fact]
     public void Each_tests_list_shows_only_its_own_runs()
     {
         RunReport Make(TestKind kind) => new()

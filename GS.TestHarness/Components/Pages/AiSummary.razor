@@ -16,6 +16,7 @@
 
 @page "/ai-summary"
 @page "/conformu/ai-summary"
+@page "/load/ai-summary"
 @implements IDisposable
 @inject ReportStore Store
 @inject RunService Runs
@@ -42,11 +43,11 @@
 }
 else if (_group is null)
 {
-    <div class="empty-state"><Icon Kind="Lightbulb" Size="32" /><p>No run group is picked. Pick one on the Reports tab to see its summary.</p><a class="btn primary" href="@(ConformUOnly ? "conformu/reports" : "reports")">Pick a run group</a></div>
+    <div class="empty-state"><Icon Kind="Lightbulb" Size="32" /><p>No run group is picked. Pick one on the Reports tab to see its summary.</p><a class="btn primary" href="@(RunPageState.PrefixOf(Kind))reports">Pick a run group</a></div>
 }
 else if (_set.Runs.Count == 0)
 {
-    <div class="empty-state"><Icon Kind="Lightbulb" Size="32" /><p>@(ConformUOnly ? "No ConformU runs yet." : "No ASCOM Conformance Check runs yet.")</p><a class="btn primary" href="">Start one</a></div>
+    <div class="empty-state"><Icon Kind="Lightbulb" Size="32" /><p>No @RunPageState.NameOf(Kind) runs yet.</p><a class="btn primary" href="">Start one</a></div>
 }
 else
 {
@@ -165,7 +166,7 @@ else
     private List<RunReport>? _all;
 
     // Which test's runs: set by the address (conformu/ai-summary or ai-summary), as on the Recommendations page.
-    private bool ConformUOnly => RunPageState.IsConformUPage(Nav.ToBaseRelativePath(Nav.Uri));
+    private TestKind Kind => RunPageState.KindOfPage(Nav.ToBaseRelativePath(Nav.Uri));
     private string? _builtKey;
     private RunGroup? _group;
 
@@ -183,15 +184,15 @@ else
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => InvokeAsync(() =>
     {
         // Only to this page's own addresses: leaving it (to a report, say) must not set the tab.
-        if (Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].ToLowerInvariant() is not ("ai-summary" or "conformu/ai-summary")) return;
+        if (Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].ToLowerInvariant() is not ("ai-summary" or "conformu/ai-summary" or "load/ai-summary")) return;
         BuildForAddress();
         StateHasChanged();
     });
 
     private void BuildForAddress()
     {
-        var conformU = ConformUOnly;
-        State.Tab = conformU ? RunPageTab.ConformU : RunPageTab.Conformance;
+        var conformU = Kind;
+        State.Tab = RunPageState.TabOf(Kind);
         if (_all is null) return;
         var key = $"{conformU}|{State.GroupId}";
         if (_builtKey == key) return;
@@ -199,7 +200,7 @@ else
         Rebuild(conformU);
     }
 
-    private void Rebuild(bool conformU)
+    private void Rebuild(TestKind conformU)
     {
         var runs = RunPageState.Shown(_all!, conformU);
         _group = RunGroups.Find(RunGroups.Build(runs), State.GroupId);
@@ -222,7 +223,7 @@ else
         if (Runs.IsRunning || Runs.LastReport?.Id == _lastRun) return;
         _lastRun = Runs.LastReport?.Id;
         _all = await Store.ListAsync();
-        Rebuild(ConformUOnly);
+        Rebuild(Kind);
         StateHasChanged();
     });
 

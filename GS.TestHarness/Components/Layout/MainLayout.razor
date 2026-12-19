@@ -124,7 +124,9 @@
         ConformUAiSummary = (RunPageState.ConformUPrefix + "ai-summary", "Summary", "Lightbulb"),
         ConformUSuggested = (RunPageState.ConformUPrefix + "suggested-tests", "Suggested Tests", "ListChecks"),
         // The Load test's own list. Its reviews and summary come with the pass evaluation (step 2).
-        LoadReports = (RunPageState.LoadPrefix + "reports", "Reports", "FileDocument");
+        LoadReports = (RunPageState.LoadPrefix + "reports", "Reports", "FileDocument"),
+        LoadRecommendations = (RunPageState.LoadPrefix + "recommendations", "Reviews", "Lightbulb"),
+        LoadAiSummary = (RunPageState.LoadPrefix + "ai-summary", "Summary", "Lightbulb");
 
     /// <summary>
     /// The pages under each top tab. Each test has its own Reports, Reviews and Summary, which show only its runs: the
@@ -134,7 +136,7 @@
     {
         RunPageTab.Conformance => [Run, Reports, Recommendations, AiSummary, Suggested],
         RunPageTab.ConformU => [Run, ConformUReports, ConformURecommendations, ConformUAiSummary, ConformUSuggested],
-        RunPageTab.Load => [Run, LoadReports],
+        RunPageTab.Load => [Run, LoadReports, LoadRecommendations, LoadAiSummary],
         _ => []
     };
 

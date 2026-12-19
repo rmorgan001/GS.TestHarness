@@ -97,6 +97,13 @@ public sealed class RunPageState
     public static RunPageTab TabOf(TestKind kind)
         => kind switch { TestKind.Load => RunPageTab.Load, TestKind.ConformU => RunPageTab.ConformU, _ => RunPageTab.Conformance };
 
+    /// <summary>The address prefix of a test's own pages: "", "conformu/" or "load/".</summary>
+    public static string PrefixOf(TestKind kind) => kind switch { TestKind.Load => LoadPrefix, TestKind.ConformU => ConformUPrefix, _ => "" };
+
+    /// <summary>A test's name, as the tabs and lists say it.</summary>
+    public static string NameOf(TestKind kind)
+        => kind switch { TestKind.Load => "Load test", TestKind.ConformU => "ConformU Debug Log Test", _ => "ASCOM Conformance Check" };
+
     /// <summary>The runs a test's own pages show.</summary>
     public static List<RunReport> Shown(IEnumerable<RunReport> runs, TestKind kind)
         => [.. runs.Where(r => r.Kind == kind)];
