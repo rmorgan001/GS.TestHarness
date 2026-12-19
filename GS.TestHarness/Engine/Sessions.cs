@@ -135,9 +135,11 @@ public sealed class CallTimeoutException(TimeSpan timeout)
     : TimeoutException($"no answer within {timeout.TotalSeconds:0.#} s");
 
 /// <summary>A telescope on an Alpaca server, through the ASCOM Alpaca client.</summary>
-public sealed class AlpacaSession : ITelescopeSession
+public sealed class AlpacaSession : ITimedTelescopeSession
 {
     private readonly AlpacaTelescope _telescope;
+    private DedicatedThread? _thread;
+    private readonly object _threadGate = new();
 
     public AlpacaSession(TestTarget target, TimeSpan callTimeout)
     {
@@ -167,8 +169,17 @@ public sealed class AlpacaSession : ITelescopeSession
     public Task<T> RunAsync<T>(Func<ITelescopeV4, T> call, TimeSpan timeout)
         => DeviceCall.RunAsync(() => call(_telescope), timeout);
 
+    /// <summary>Timed on this client's own thread (made on the first timed call, so the other tests don't start one).</summary>
+    public Task<TimedCall<T>> TimeAsync<T>(Func<ITelescopeV4, T> call, TimeSpan timeout)
+    {
+        DedicatedThread thread;
+        lock (_threadGate) thread = _thread ??= new DedicatedThread("Alpaca client");
+        return TimedRun.TimeAsync(thread.Run, () => call(_telescope), timeout);
+    }
+
     public ValueTask DisposeAsync()
     {
+        lock (_threadGate) _thread?.Dispose();
         _telescope.Dispose();
         return ValueTask.CompletedTask;
     }
@@ -179,7 +190,7 @@ public sealed class AlpacaSession : ITelescopeSession
 /// single-threaded-apartment thread that dispatches window messages, as COM drivers expect.
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class ComSession : ITelescopeSession
+public sealed class ComSession : ITimedTelescopeSession
 {
     private readonly StaThread _thread;
     private ASCOM.Com.DriverAccess.Telescope? _telescope;
@@ -219,6 +230,11 @@ public sealed class ComSession : ITelescopeSession
             throw new CallTimeoutException(timeout);
         }
     }
+
+    /// <summary>Timed on the driver's own STA thread: the call alone, with the wait for that thread apart.</summary>
+    public Task<TimedCall<T>> TimeAsync<T>(Func<ITelescopeV4, T> call, TimeSpan timeout)
+        => TimedRun.TimeAsync(work => _thread.Run(work),
+            () => call(_telescope ?? throw new ObjectDisposedException("The ASCOM driver was released.")), timeout);
 
     public async ValueTask DisposeAsync()
     {
@@ -351,8 +367,11 @@ public sealed class ComSession : ITelescopeSession
 /// An <see cref="ITelescopeV4"/> object in this process (the tests' fake mount). Each session is a client with its
 /// own number, which the object can read from <see cref="CurrentClient"/> during a call.
 /// </summary>
-public sealed class DirectSession(ITelescopeV4 telescope, int clientId = 0) : ITelescopeSession
+public sealed class DirectSession(ITelescopeV4 telescope, int clientId = 0) : ITimedTelescopeSession
 {
+    private DedicatedThread? _thread;
+    private readonly object _threadGate = new();
+
     /// <summary>The client making the current call.</summary>
     public static readonly AsyncLocal<int> CurrentClient = new();
 
@@ -365,8 +384,20 @@ public sealed class DirectSession(ITelescopeV4 telescope, int clientId = 0) : IT
             return call(telescope);
         }, timeout);
 
+    public Task<TimedCall<T>> TimeAsync<T>(Func<ITelescopeV4, T> call, TimeSpan timeout)
+    {
+        DedicatedThread thread;
+        lock (_threadGate) thread = _thread ??= new DedicatedThread("Direct client");
+        return TimedRun.TimeAsync(thread.Run, () =>
+        {
+            CurrentClient.Value = clientId;
+            return call(telescope);
+        }, timeout);
+    }
+
     public ValueTask DisposeAsync()
     {
+        lock (_threadGate) _thread?.Dispose();
         // As a COM server learns that a client's object was released.
         (telescope as IClientAware)?.ClientReleased(clientId);
         return ValueTask.CompletedTask;
