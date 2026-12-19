@@ -138,7 +138,8 @@ internal static class LoadRun
                 Length = length, ClientScale = args.Clients ?? 1, AllowMotion = options.AllowMotion, CallTimeout = callTimeout, CsvPath = csvPath,
                 OnProgress = progress,
                 ServerFigures = new ServerFigureReader(api is null ? null : api.ReadAsync), ServerSampleInterval = SampleInterval,
-                Faults = emulators, Prompter = plan.Prompter
+                Faults = emulators, Prompter = plan.Prompter,
+                OpenCamera = role => CameraDevices.Open(args.Cameras[role], callTimeout)
             },
             (_, number) => OpenAsync(slots.Count > 1 ? target with { ProgId = GsMountsNames.DriverFor(slots[(number - 1) % slots.Count]) } : target, callTimeout));
         if (engine.Problem() is { } problem) return new LoadOutcome { Failure = problem, BadOptions = true };

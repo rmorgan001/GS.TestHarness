@@ -161,8 +161,10 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
         return after is { Count: >= 2 } ? (after[^1].ServerWorkingSetMb!.Value - after[0].ServerWorkingSetMb!.Value) / after[0].ServerWorkingSetMb!.Value * 100 : null;
     }
 
+    // A camera's own calls (Camera.*) are the camera's, not the telescope server's: only a limit that names one judges it.
     static bool Selects(LoadLimit l, string member)
-        => l.Members.Contains("all") || (l.Members.Contains("properties") && !Methods.Contains(member)) || l.Members.Contains(member, StringComparer.Ordinal);
+        => l.Members.Contains(member, StringComparer.Ordinal)
+           || !member.StartsWith("Camera.", StringComparison.Ordinal) && (l.Members.Contains("all") || (l.Members.Contains("properties") && !Methods.Contains(member)));
 
     static double Figure(LoadLimit l, LoadMemberRow m) => (l.Measure, l.Percentile) switch
     {

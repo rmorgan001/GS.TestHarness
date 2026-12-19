@@ -58,6 +58,9 @@ public sealed record LoadRunOptions
     /// <summary>Asks the user for the steps only a person can do (the scenario's prompt events); null where no one can be asked.</summary>
     public ILoadPrompter? Prompter { get; init; }
 
+    /// <summary>Opens the camera for a role a scenario drives (see <see cref="LoadCamera"/>); null where there is none.</summary>
+    public Func<string, ILoadCamera>? OpenCamera { get; init; }
+
     /// <summary>How long the user has to say a prompt is done.</summary>
     public TimeSpan PromptWait { get; init; } = LoadGuided.PromptWait;
 
@@ -118,6 +121,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         var length = options.Length ?? scenario.Length;
         var result = new LoadRunResult { ScenarioId = scenario.Id, StartedAt = DateTimeOffset.Now };
         var clients = new List<ClientRun>();
+        var cameras = new List<CameraRun>();
         ITimedTelescopeSession? control = null;
         (bool Tracking, bool Known) startTracking = default;
         CsvSink? csv = options.CsvPath is { } path ? new CsvSink(path) : null;
@@ -136,7 +140,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             }
 
             var number = 1; // each connection's own number (0 is the control client's)
-            foreach (var spec in scenario.Clients)
+            foreach (var spec in scenario.Clients.Where(c => c.Camera is null))
                 for (var i = 0; i < spec.Count * options.ClientScale; i++)
                     clients.Add(new ClientRun(spec, i, spec.Count * options.ClientScale, await OpenAndConnectAsync(spec, number++)));
             result.Clients = clients.Count + 1;
@@ -145,6 +149,22 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             var go = new ManualResetEventSlim(false);
             long start = 0, end = 0;
             var threads = new List<Thread>();
+            foreach (var spec in scenario.Clients.Where(c => c.Camera is not null))
+            {
+                var camera = new CameraRun(spec);
+                cameras.Add(camera);
+                var opened = new ManualResetEventSlim(false);
+                var thread = new Thread(() =>
+                {
+                    try { RunCamera(camera, opened, go, () => (start, end), token); }
+                    catch (Exception ex) { camera.Failure = ex; opened.Set(); }
+                })
+                { IsBackground = true, Name = $"Load camera {spec.Camera!.Role}" };
+                if (OperatingSystem.IsWindows()) thread.SetApartmentState(ApartmentState.STA);
+                thread.Start();
+                threads.Add(thread);
+                await Task.Run(() => opened.Wait(options.CallTimeout + TimeSpan.FromSeconds(30)), CancellationToken.None);
+            }
             foreach (var client in clients)
             {
                 var thread = new Thread(() =>
@@ -209,6 +229,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             result.Seconds = clock.Elapsed.TotalSeconds - 0.05;
             result.Cancelled = token.IsCancellationRequested;
             Collect(result, clients);
+            CollectCameras(result, cameras);
         }
         finally
         {
@@ -271,6 +292,141 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             }
             var doneAt = done ? clock.Elapsed.TotalSeconds : (double?)null;
             lock (result.Prompts) result.Prompts.Add(new LoadPromptRecord(e.Text!, e.Expect, shown, doneAt));
+        }
+    }
+
+    // ---------- Cameras the harness drives ----------
+
+    private sealed class CameraRun(LoadClient spec)
+    {
+        public LoadClient Spec { get; } = spec;
+        public Dictionary<string, LoadMemberStats> Stats { get; } = new(StringComparer.Ordinal);
+        public Dictionary<(string, string), (long Count, string First)> ErrorKinds { get; } = [];
+        public long Exposures, Failed;
+        public Exception? Failure;
+    }
+
+    private static LoadMemberStats StatsOf(CameraRun c, string member)
+    {
+        if (!c.Stats.TryGetValue(member, out var stats)) c.Stats[member] = stats = new LoadMemberStats { Member = member };
+        return stats;
+    }
+
+    private static void CameraError(CameraRun c, string member, Exception ex)
+    {
+        var stats = StatsOf(c, member);
+        stats.Calls++;
+        stats.Errors++;
+        c.Failed++;
+        var error = AscomError.Unwrap(ex);
+        var key = (member, error.GetType().Name);
+        c.ErrorKinds[key] = c.ErrorKinds.TryGetValue(key, out var seen) ? (seen.Count + 1, seen.First) : (1, error.Message);
+    }
+
+    /// <summary>
+    /// A camera client: opened and connected on its own thread before the run begins, then exposures one after another until the run
+    /// ends. Times the call that starts an exposure, how long past its length the image took to be ready, and the read of the image.
+    /// </summary>
+    private void RunCamera(CameraRun c, ManualResetEventSlim opened, ManualResetEventSlim go, Func<(long Start, long End)> window, CancellationToken token)
+    {
+        var camSpec = c.Spec.Camera!;
+        ILoadCamera? camera = null;
+        try
+        {
+            try
+            {
+                camera = (options.OpenCamera ?? throw new InvalidOperationException("no camera is set up for this run"))(camSpec.Role);
+                camera.Connect();
+            }
+            catch (Exception ex)
+            {
+                c.Failure = ex;
+                return;
+            }
+            finally { opened.Set(); }
+            go.Wait();
+            var (_, end) = window();
+            var seconds = camSpec.Exposure.Value.TotalSeconds;
+            while (!token.IsCancellationRequested && Stopwatch.GetTimestamp() < end)
+            {
+                var began = Stopwatch.GetTimestamp();
+                try { camera.StartExposure(seconds); }
+                catch (Exception ex) { CameraError(c, "Camera.StartExposure", ex); if (!Pause(TimeSpan.FromSeconds(1), end, token)) break; continue; }
+                var started = StatsOf(c, "Camera.StartExposure");
+                started.Calls++;
+                started.Service.Add(Ms(Stopwatch.GetTimestamp() - began));
+
+                // Ready some time after its length: how much longer is the camera's (and the link's) doing.
+                var giveUp = began + Ticks(TimeSpan.FromSeconds(seconds) + options.CallTimeout + TimeSpan.FromSeconds(30));
+                var ready = false;
+                try
+                {
+                    while (!token.IsCancellationRequested && Stopwatch.GetTimestamp() < giveUp)
+                    {
+                        if (camera.ImageReady) { ready = true; break; }
+                        Thread.Sleep(20);
+                        if (Stopwatch.GetTimestamp() >= end) break;      // the run is over: an exposure still going is aborted
+                    }
+                }
+                catch (Exception ex) { CameraError(c, "Camera.ImageReady", ex); }
+                if (!ready)
+                {
+                    // The run ended in mid exposure, or the image never came.
+                    camera.Abort();
+                    if (!token.IsCancellationRequested && Stopwatch.GetTimestamp() < end) CameraError(c, "Camera.ImageReady", new TimeoutException($"no image {seconds:0.#} s exposure + {options.CallTimeout.TotalSeconds:0}s after it started"));
+                    break;
+                }
+                var overrun = StatsOf(c, "Camera.ExposureOverrun");
+                overrun.Calls++;
+                overrun.Service.Add(Math.Max(0, Ms(Stopwatch.GetTimestamp() - began) - seconds * 1000));
+
+                if (camSpec.Download)
+                {
+                    var read = Stopwatch.GetTimestamp();
+                    try
+                    {
+                        camera.ReadImage();
+                        var stats = StatsOf(c, "Camera.ImageArray");
+                        stats.Calls++;
+                        stats.Service.Add(Ms(Stopwatch.GetTimestamp() - read));
+                    }
+                    catch (Exception ex) { CameraError(c, "Camera.ImageArray", ex); continue; }
+                }
+                c.Exposures++;
+                if (camSpec.Gap.Value > TimeSpan.Zero && !Pause(camSpec.Gap.Value, end, token)) break;
+            }
+        }
+        finally
+        {
+            try { camera?.Dispose(); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { c.Failure ??= ex; }
+        }
+    }
+
+    private static bool Pause(TimeSpan wait, long end, CancellationToken token)
+    {
+        var until = Math.Min(Stopwatch.GetTimestamp() + Ticks(wait), end);
+        return WaitUntil(until, token) && Stopwatch.GetTimestamp() < end;
+    }
+
+    private void CollectCameras(LoadRunResult result, List<CameraRun> cameras)
+    {
+        foreach (var c in cameras)
+        {
+            foreach (var (member, stats) in c.Stats)
+            {
+                if (!result.Members.TryGetValue(member, out var all)) result.Members[member] = all = new LoadMemberStats { Member = member };
+                all.Add(stats);
+            }
+            foreach (var (key, value) in c.ErrorKinds)
+            {
+                var existing = result.ErrorKinds.FindIndex(e => e.Member == key.Item1 && e.Kind == key.Item2);
+                if (existing >= 0) result.ErrorKinds[existing] = result.ErrorKinds[existing] with { Count = result.ErrorKinds[existing].Count + value.Count };
+                else result.ErrorKinds.Add(new LoadErrorKind(key.Item1, key.Item2, value.Count, value.First));
+            }
+            var camSpec = c.Spec.Camera!;
+            result.Notes.Add($"Camera {camSpec.Role}: {c.Exposures:N0} exposures of {camSpec.Exposure.Value.TotalSeconds:0.#} s taken{(camSpec.Download ? " and read" : "")}{(c.Failed > 0 ? $", {c.Failed:N0} calls failed" : "")}.");
+            if (c.Failure is { } failure) result.Notes.Add($"Camera {camSpec.Role} stopped: {AscomError.Describe(failure)}.");
         }
     }
 

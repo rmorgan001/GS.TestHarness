@@ -84,6 +84,13 @@ public static class LoadGuided
     /// <summary>Why a guided run can't start yet: the setup that has to be filled in first, or null.</summary>
     public static string? SetupProblem(LoadScenario scenario, string? usbTopology, IReadOnlyDictionary<string, string>? cameras)
     {
+        // A camera the harness drives needs its device named, on any mount.
+        foreach (var c in scenario.Clients.Where(c => c.Camera is not null))
+        {
+            if (cameras is null || !cameras.TryGetValue(c.Camera!.Role, out var device) || string.IsNullOrWhiteSpace(device))
+                return $"{scenario.Id} takes exposures with the {c.Camera!.Role} camera: name its ASCOM driver first (--camera {c.Camera.Role}=ASCOM.YourCamera.Camera, or the Cameras field).";
+            if (CameraDevices.Problem(device) is { } bad) return $"the {c.Camera.Role} camera: {bad}";
+        }
         if (scenario.Needs.Mount != "real") return null;
         if (string.IsNullOrWhiteSpace(usbTopology))
             return $"{scenario.Id} runs on a real mount: say how it is connected first (USB topology: the hub, powered or not, which port each device uses, the serial adapter and its latency timer).";

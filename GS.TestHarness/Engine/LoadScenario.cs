@@ -99,6 +99,9 @@ public sealed record LoadClient
     public LoadPulse? Pulse { get; init; }
     public LoadSlew? Slew { get; init; }
 
+    /// <summary>A camera the harness drives: this client takes exposures instead of calling the telescope (see <see cref="LoadCamera"/>).</summary>
+    public LoadCamera? Camera { get; init; }
+
     /// <summary>Whether this client moves the mount (pulses or slews).</summary>
     [JsonIgnore]
     public bool DrivesMotion => Pulse is not null || Slew is not null;
@@ -232,7 +235,14 @@ public static class LoadScenarios
                 if (!Readable.ContainsKey(member)) Bad($"{who}: \"{member}\" isn't a Telescope property that can be read.");
             if (c.Read.Length > 0 && c.Hz is not > 0 or > MaxHz) Bad($"{who}: \"hz\" (reads a second) is above 0 and at most {MaxHz:0}.");
             if (c.Read.Length == 0 && c.Hz is not null) Bad($"{who}: \"hz\" is for a client that reads something.");
-            if (c.Read.Length == 0 && !c.DrivesMotion) Bad($"{who} does nothing: give it \"read\", \"pulse\" or \"slew\".");
+            if (c.Read.Length == 0 && !c.DrivesMotion && c.Camera is null) Bad($"{who} does nothing: give it \"read\", \"pulse\", \"slew\" or \"camera\".");
+            if (c.Camera is { } cam)
+            {
+                if (c.Count != 1) Bad($"{who}: a camera client is one camera (\"count\": 1).");
+                if (c.Read.Length > 0 || c.DrivesMotion) Bad($"{who}: a camera client only takes exposures.");
+                if (string.IsNullOrWhiteSpace(cam.Role)) Bad($"{who}: \"camera.role\" is needed (imaging1, imaging2 or guide).");
+                if (cam.Exposure.Value <= TimeSpan.Zero || cam.Exposure.Value > TimeSpan.FromMinutes(10)) Bad($"{who}: \"camera.exposure\" is above 0 and at most 10 minutes.");
+            }
             if (c.Pulse is { } p)
             {
                 if (p.Every.Value <= TimeSpan.Zero) Bad($"{who}: \"pulse.every\" is needed.");
