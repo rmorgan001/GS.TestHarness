@@ -125,6 +125,7 @@ public sealed class RunPageState
     public bool LoadDefender { get; set; }
     public string LoadUsb { get; set; } = "";
     public string LoadEmulator { get; set; } = "";
+    public string LoadCameras { get; set; } = "";
 
     /// <summary>GS.Mounts slots to load, such as "1,2,3" (blank: the scenario's).</summary>
     public string LoadSlots { get; set; } = "";

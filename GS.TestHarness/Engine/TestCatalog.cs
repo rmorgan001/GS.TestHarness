@@ -162,6 +162,8 @@ public static class TestCatalog
                 "Puts together the three runs of tier 3, their comparison with the previous saved run on this PC, and the fixes for the causes it confirmed. Says when the repeats were shortened.",
                 "Fail when a cause was confirmed; Warning when something failed but wasn't confirmed; Info when nothing failed again.", "Harness")
                 with { Tier = 3, FollowsUp = ["Load.Diagnose"] },
+            E("Load", "Prompt", "Say when a step only a person can do wasn't done in time.", "A guided scenario's prompt is shown with a countdown; the user has 60 seconds to press Done. Both times are recorded.", "Warning for a step not done in 60 s; the run carries on without judging what it was for.", "Harness"),
+            E("Load", "Recovery", "Judge a lost link: calls must fail within 2 s of the user breaking it, and answer again within 30 s of restoring it.", "A prompt that says what it expects (outage or recovery) is lined up with the client's own record of when its calls began failing and when they answered again. Whether the mount was left safe isn't measured.", "Pass or Fail by those two times; Skipped when the step was missed or can't be measured.", "Harness"),
             E("Load", "Hung", "Calls under load must answer.", "A call that doesn't answer within the call timeout is hung.", "Error for a member with any hung call.", "Harness"),
 
             // ---------- Connection ----------

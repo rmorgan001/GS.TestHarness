@@ -116,6 +116,9 @@ public sealed record LoadEvent
     /// <summary>For a prompt: what the user is asked to do.</summary>
     public string? Text { get; init; }
 
+    /// <summary>For a prompt: what it is for. "outage" (the user breaks the link: calls must start failing within 2 s) or "recovery" (the user restores it: calls must answer again).</summary>
+    public string? Expect { get; init; }
+
     /// <summary>For slowreply and silence: how long, in milliseconds.</summary>
     public int? Ms { get; init; }
 }
@@ -139,6 +142,9 @@ public sealed record LoadNeeds
 
     /// <summary>"simulator" or "real" (what the mount behind the driver must be).</summary>
     public string Mount { get; init; } = "simulator";
+
+    /// <summary>Camera roles the user must name before the run (imaging1, imaging2, guide), for the guided real-mount scenarios.</summary>
+    public List<string> Cameras { get; init; } = [];
 }
 
 /// <summary>A Load scenario, as its JSON file says: who the clients are, what they do and for how long (see <see cref="LoadScenarios"/>).</summary>
@@ -250,6 +256,7 @@ public static class LoadScenarios
             if (e.Do == "prompt")
             {
                 if (string.IsNullOrWhiteSpace(e.Text)) Bad($"{what}: a prompt needs its \"text\".");
+                if (e.Expect is not (null or "outage" or "recovery")) Bad($"{what}: \"expect\" is outage or recovery.");
                 continue;
             }
             if (EmulatorEventKinds.Contains(e.Do))

@@ -77,6 +77,12 @@ public sealed class LoadRunResult
     /// <summary>Every PulseGuide call: which axis, when it was made (the clock the emulator shares) and how long it asked for.</summary>
     public List<PulseCall> PulseCalls { get; } = [];
 
+    /// <summary>The prompts of a guided run, with when each was shown and done.</summary>
+    public List<LoadPromptRecord> Prompts { get; } = [];
+
+    /// <summary>The stretches in which a client's calls were failing (kept for a scenario with prompts).</summary>
+    public List<LoadOutage> Outages { get; } = [];
+
     /// <summary>What the mount emulator saw (null: no emulator).</summary>
     public EmulatorFigures? Emulator { get; set; }
 

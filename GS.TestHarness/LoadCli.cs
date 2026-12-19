@@ -42,6 +42,9 @@ public sealed record LoadArgs
     public string? LimitsFile { get; init; }
     public string? Follow { get; init; }
 
+    /// <summary>The cameras' roles and names for a real-mount scenario, such as imaging1 = ZWO ASI2600.</summary>
+    public IReadOnlyDictionary<string, string> Cameras { get; init; } = new Dictionary<string, string>();
+
     /// <summary>Whether <see cref="Scenario"/> names a built-in scenario (S1-S15 or P1-P5) rather than a file.</summary>
     public bool IsBuiltIn => LoadCli.BuiltIn.IsMatch(Scenario);
 
@@ -122,8 +125,16 @@ public static class LoadCli
         for (var i = 0; i < allArgs.Count - 1; i++)
             if (string.Equals(allArgs[i], "--emulator", StringComparison.OrdinalIgnoreCase)) emulators.Add(allArgs[i + 1]);
 
+        // --camera role=name may be repeated: the cameras of a real-mount scenario (imaging1, imaging2, guide).
+        var cameraText = new List<string>();
+        for (var i = 0; i < allArgs.Count - 1; i++)
+            if (string.Equals(allArgs[i], "--camera", StringComparison.OrdinalIgnoreCase)) cameraText.Add(allArgs[i + 1]);
+        var (cameras, cameraProblem) = LoadGuided.ParseCameras(string.Join(';', cameraText));
+        if (cameraProblem is not null) return (null, "--camera " + cameraProblem);
+
         return (new LoadArgs
         {
+            Cameras = cameras,
             Scenario = scenario, Minutes = minutes, Clients = clients, Slots = slots, CpuPercent = cpu, Disk = flag("--disk"), Defender = flag("--defender"), UsbTopology = value("--usb-topology"),
             Emulators = emulators, Compare = value("--compare"), LimitsFile = value("--limits"), Follow = value("--follow")
         }, null);

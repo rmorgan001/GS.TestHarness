@@ -223,7 +223,7 @@ public sealed class LoadEngineTests : IDisposable
             events: """[ { "at": "300ms", "client": "reader", "do": "drop" }, { "at": "400ms", "do": "prompt", "text": "Unplug the lead" } ]""");
         var result = await Engine(new FakeTelescope(), scenario, new LoadRunOptions { Length = TimeSpan.FromSeconds(1) }).RunAsync(CancellationToken.None);
         Assert.Contains(result.Notes, n => n.Contains("drop") && n.Contains("isn't possible"));
-        Assert.Contains(result.Notes, n => n.Contains("Unplug the lead") && n.Contains("guided mode"));
+        Assert.Contains(result.Notes, n => n.Contains("Unplug the lead") && n.Contains("no one to ask"));
     }
 
     [Fact]

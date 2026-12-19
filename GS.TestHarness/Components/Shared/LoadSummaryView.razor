@@ -121,6 +121,20 @@
         the PC averaged @F(host.PcCpuAvg)% (p95 @F(host.PcCpuP95)%, max @F(host.PcCpuMax)%)@(host.ServerCpuAvg is { } sc ? $"; the server ({host.ServerProcess}) averaged {F(sc)}%" : "").</p>
     @foreach (var n in host.Notes) { <p class="muted small">@n</p> }
 }
+@if (Summary.Prompts.Count > 0)
+{
+    <h3>Prompts</h3>
+    <table class="results">
+        <thead><tr><th>Shown</th><th>Done</th><th>Step</th></tr></thead>
+        <tbody>
+        @foreach (var p in Summary.Prompts)
+        {
+            <tr><td>@F(p.ShownSeconds) s</td><td>@(p.DoneSeconds is { } d ? F(d) + " s" : "missed")</td><td>@p.Text@(p.Expect is null ? "" : " (" + p.Expect + ")")</td></tr>
+        }
+        </tbody>
+    </table>
+    @foreach (var o in Summary.Outages.OrderBy(o => o.StartSeconds).Take(20)) { <p class="muted small">@o.Client's calls failed from @F(o.StartSeconds) s @(o.EndSeconds is { } e ? "until " + F(e) + " s" : "and never recovered").</p> }
+}
 @if (Summary.Emulator is { } emu)
 {
     <h3>Mount emulator <small class="muted">@string.Join(", ", emu.Links)</small></h3>

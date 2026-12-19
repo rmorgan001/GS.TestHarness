@@ -55,6 +55,12 @@ public sealed record LoadRunOptions
     /// <summary>The mount emulator's faults, set off at the times the scenario's slowreply, silence, badreply and unplug events give; null where there is no emulator.</summary>
     public IEmulatorFaults? Faults { get; init; }
 
+    /// <summary>Asks the user for the steps only a person can do (the scenario's prompt events); null where no one can be asked.</summary>
+    public ILoadPrompter? Prompter { get; init; }
+
+    /// <summary>How long the user has to say a prompt is done.</summary>
+    public TimeSpan PromptWait { get; init; } = LoadGuided.PromptWait;
+
     /// <summary>Told about twice a second while the run is going (on a pool thread).</summary>
     public Action<LoadProgress>? OnProgress { get; init; }
 }
@@ -157,6 +163,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             go.Set();
             using var finished = new CancellationTokenSource();
             var faults = RunFaultsAsync(result, finished.Token, token);
+            var prompts = RunPromptsAsync(result, clock, finished.Token);
             var ticker = options.OnProgress is null ? Task.CompletedTask : Task.Run(async () =>
             {
                 try
@@ -187,6 +194,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             await Task.Run(() => { foreach (var t in threads) t.Join(); }, CancellationToken.None);
             finished.Cancel();
             await faults;
+            await prompts;
             await ticker;
             await sampler;
             if (options.ServerFigures is { } last)
@@ -201,8 +209,6 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             result.Seconds = clock.Elapsed.TotalSeconds - 0.05;
             result.Cancelled = token.IsCancellationRequested;
             Collect(result, clients);
-            foreach (var prompt in scenario.Events.Where(e => e.Do == "prompt"))
-                result.Notes.Add($"A prompt at {prompt.At} (\"{prompt.Text}\") wasn't shown: guided mode comes later.");
         }
         finally
         {
@@ -241,6 +247,31 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         catch (OperationCanceledException) { }
         catch (Exception ex) { result.Notes.Add($"An emulator event failed: {AscomError.Describe(ex)}."); }
         _ = run;
+    }
+
+    // The scenario's prompts, each at its time: shown to the user, who has PromptWait to say it's done. The clients carry on meanwhile.
+    private async Task RunPromptsAsync(LoadRunResult result, Stopwatch clock, CancellationToken stop)
+    {
+        foreach (var e in scenario.Events.Where(e => e.Do == "prompt").OrderBy(e => e.At.Value))
+        {
+            try
+            {
+                var wait = e.At.Value - clock.Elapsed;
+                if (wait > TimeSpan.Zero) await Task.Delay(wait, stop);
+            }
+            catch (OperationCanceledException) { return; }
+            var shown = clock.Elapsed.TotalSeconds;
+            var done = false;
+            if (options.Prompter is null) result.Notes.Add($"A prompt at {e.At} (\"{e.Text}\") wasn't shown: there was no one to ask.");
+            else
+            {
+                try { done = await options.Prompter.AskAsync(e.Text!, options.PromptWait, stop); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { result.Notes.Add($"A prompt at {e.At} failed: {AscomError.Describe(ex)}."); }
+            }
+            var doneAt = done ? clock.Elapsed.TotalSeconds : (double?)null;
+            lock (result.Prompts) result.Prompts.Add(new LoadPromptRecord(e.Text!, e.Expect, shown, doneAt));
+        }
     }
 
     // ---------- Opening and closing ----------
@@ -312,6 +343,8 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                 all.Error.Add(pulses.Error);
             }
             result.PulseCalls.AddRange(c.PulseCalls);
+            c.CloseOutage();
+            result.Outages.AddRange(c.Outages);
             result.MissedTicks[c.Spec.Name] = result.MissedTicks.GetValueOrDefault(c.Spec.Name) + c.Missed;
             result.HungByClient[c.Spec.Name] = result.HungByClient.GetValueOrDefault(c.Spec.Name) + c.Hung;
             result.HarnessLate.Add(c.HarnessLate);
@@ -350,6 +383,25 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         public long PreviousEnd; // when this client's last action finished (Stopwatch ticks)
         public long StartTicks; // when the run began
         public bool PulseOnRa = true;
+        public List<LoadOutage> Outages { get; } = [];
+        private double? _failingSince;
+
+        /// <summary>Notes a call's outcome: a failure after good calls begins an outage, the next good call ends it.</summary>
+        public void Track(bool succeeded, double seconds)
+        {
+            if (!succeeded) _failingSince ??= seconds;
+            else if (_failingSince is { } since)
+            {
+                Outages.Add(new LoadOutage($"{Spec.Name} {Instance + 1}", since, seconds));
+                _failingSince = null;
+            }
+        }
+
+        public void CloseOutage()
+        {
+            if (_failingSince is { } since) Outages.Add(new LoadOutage($"{Spec.Name} {Instance + 1}", since, null));
+            _failingSince = null;
+        }
         public bool RaPositive = true, DecPositive = true;
     }
 
@@ -457,6 +509,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         var previousEnd = c.PreviousEnd;
         var timed = c.Session.TimeAsync(call, options.CallTimeout).GetAwaiter().GetResult();
         c.PreviousEnd = Stopwatch.GetTimestamp();
+        c.Track(timed.Succeeded, Ms(begin - c.StartTicks) / 1000);
         if (!record)
         {
             if (!timed.Succeeded) NoteError(c, member, timed);

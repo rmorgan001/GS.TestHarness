@@ -284,6 +284,9 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4, IClie
 
     private bool _dead;
 
+    /// <summary>The link to the mount is out: every call fails like a lost server until it is put back (for the Load test's guided runs).</summary>
+    public bool LinkOut { get => _dead; set => _dead = value; }
+
     /// <summary>After the server has died, every call fails with RPC_S_SERVER_UNAVAILABLE, as a COM proxy does.</summary>
     private void NeedAlive()
     {

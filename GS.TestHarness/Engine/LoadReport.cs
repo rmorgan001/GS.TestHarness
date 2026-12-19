@@ -67,6 +67,15 @@ public sealed record LoadSummary
     /// <summary>What the server reported about itself (null: the run didn't ask).</summary>
     public ServerFigures? Server { get; init; }
 
+    /// <summary>The prompts of a guided run and when each was shown and done.</summary>
+    public List<LoadPromptRecord> Prompts { get; init; } = [];
+
+    /// <summary>The stretches in which a client's calls failed, for a run with prompts.</summary>
+    public List<LoadOutage> Outages { get; init; } = [];
+
+    /// <summary>The cameras' roles the user named, and the USB topology (a real mount's setup).</summary>
+    public Dictionary<string, string> Cameras { get; init; } = [];
+
     /// <summary>What the mount emulator saw, at the mount's end of the link (null: no emulator).</summary>
     public EmulatorFigures? Emulator { get; init; }
 
@@ -107,6 +116,8 @@ public static class LoadReportBuilder
         Notes = run.Notes,
         Server = run.Server,
         Emulator = run.Emulator,
+        Prompts = [.. run.Prompts.OrderBy(p => p.ShownSeconds)],
+        Outages = run.Outages,
         CsvFile = run.CsvPath is { } csv ? Path.GetFileName(csv) : null,
         CsvRows = run.CsvRows
     };
@@ -114,7 +125,7 @@ public static class LoadReportBuilder
     /// <summary>The report of a run. Its findings are what can be said without the limits (the next build step): a run that was too late, calls that failed, calls that hung.</summary>
     public static RunReport Build(string id, TestTarget target, RunOptions options, DeviceIdentity identity, DateTimeOffset started,
         LoadScenario scenario, LoadRunResult run, LoadLimitSet? limits = null, RunReport? baseline = null,
-        PcInfo? pc = null, HostFigures? host = null, IReadOnlyList<string>? generators = null)
+        PcInfo? pc = null, HostFigures? host = null, IReadOnlyList<string>? generators = null, IReadOnlyDictionary<string, string>? cameras = null)
     {
         var results = new List<CheckResult>();
         CheckResult Make(string testId, string member, Outcome outcome, string message, string? expected = null, string? actual = null, string? fix = null)
@@ -141,7 +152,12 @@ public static class LoadReportBuilder
                     expected: "Every call answers.",
                     actual: run.ErrorKinds.FirstOrDefault(k => k.Member == m.Member && k.Kind == "Hung") is { } hung ? $"{hung.Kind} ×{hung.Count}" : null));
         }
-        var summary = Summarise(scenario, run) with { Pc = pc, Host = host, Generators = [.. generators ?? []] };
+        var summary = Summarise(scenario, run) with { Pc = pc, Host = host, Generators = [.. generators ?? []], Cameras = cameras is null ? [] : new(cameras) };
+        foreach (var (member, outcome, message, fix) in LoadGuided.Judge(summary.Prompts, summary.Outages))
+            results.Add(Make("Load.Recovery", member, outcome, message, fix: fix));
+        foreach (var p in summary.Prompts.Where(p => p.Missed && p.Expect is null))
+            results.Add(Make("Load.Prompt", $"at {p.ShownSeconds:0} s", Outcome.Warning, $"\"{p.Text}\" wasn't done in {LoadGuided.PromptWait.TotalSeconds:0} s, so that step was missed.",
+                fix: "Run it again and press Done within the minute."));
         if (limits is not null)
         {
             var rows = limits.Evaluate(scenario.Id, summary.Members, LoadLimitSet.IsSamePc(target), summary.Server, summary.Seconds, host, summary.Emulator);
@@ -312,6 +328,17 @@ public static class LoadReportBuilder
             foreach (var n in load.Notes) sb.AppendLine($"- {n}");
         }
         if (load.Host is { } host) AppendHost(sb, host, load.Generators);
+        if (load.Prompts.Count > 0)
+        {
+            sb.AppendLine().AppendLine("### Prompts").AppendLine().AppendLine("| Shown (s) | Done (s) | Step |").AppendLine("|---:|---:|---|");
+            foreach (var p in load.Prompts) sb.AppendLine($"| {p.ShownSeconds:0.0} | {(p.DoneSeconds is { } d ? d.ToString("0.0") : "missed")} | {p.Text}{(p.Expect is null ? "" : " (" + p.Expect + ")")} |");
+        }
+        if (load.Outages.Count > 0)
+        {
+            sb.AppendLine().AppendLine("### Calls failing").AppendLine().AppendLine("| Client | From (s) | Until (s) |").AppendLine("|---|---:|---:|");
+            foreach (var o in load.Outages.OrderBy(o => o.StartSeconds).Take(30)) sb.AppendLine($"| {o.Client} | {o.StartSeconds:0.0} | {(o.EndSeconds is { } e ? e.ToString("0.0") : "never recovered")} |");
+        }
+        if (load.Cameras.Count > 0) sb.AppendLine().AppendLine("Cameras: " + string.Join("; ", load.Cameras.Select(c => $"{c.Key} = {c.Value}")));
         if (load.Emulator is { } emulator) AppendEmulator(sb, emulator);
         if (load.Server is { } server) AppendServer(sb, server);
         if (load.CsvFile is not null) sb.AppendLine().AppendLine($"Every call ({load.CsvRows:N0} rows): `{load.CsvFile}` in the reports folder.");

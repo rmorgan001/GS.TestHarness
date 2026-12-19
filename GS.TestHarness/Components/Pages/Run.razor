@@ -52,6 +52,15 @@
 @* Conformance test, ConformU Debug Log Test or Options, as picked in the layout's top tabs. The run's progress sits
    below while it runs; its findings only on its own test's tab. *@
 <div class="subpanel">
+@if (Runs.PendingPrompt is { } prompt)
+{
+    <section class="card prompt-banner">
+        <h2>Your turn</h2>
+        <p class="prompt-text">@prompt.Text</p>
+        <p class="muted">@Math.Max(0, (int)Math.Ceiling((prompt.Deadline - DateTimeOffset.Now).TotalSeconds)) s left. The run carries on meanwhile.</p>
+        <button class="btn primary" @onclick="Runs.AnswerPrompt"><Icon Kind="Check" Size="18" /> Done</button>
+    </section>
+}
 @if (State.Tab == RunPageTab.Options)
 {
     <section class="card">
@@ -303,6 +312,10 @@ else
                     <label class="mount-field" title="Hub, powered or not, which port each device uses, serial adapter and latency timer: kept in the report's PC information. For the real-mount scenarios.">
                         <span>USB topology <small class="muted">written in the report</small></span>
                         <input type="text" @bind="_usb" @bind:after="SaveLoadChoices" disabled="@Runs.IsRunning" />
+                    </label>
+                    <label class="mount-field" title="For a real-mount scenario: each camera's role and name, such as imaging1=ZWO ASI2600; imaging2=ASI294; guide=ASI120. The run won't start until the scenario's roles are filled in.">
+                        <span>Cameras <small class="muted">role=name; role=name</small></span>
+                        <input type="text" @bind="_cameras" @bind:after="SaveLoadChoices" disabled="@Runs.IsRunning" />
                     </label>
                     <label class="mount-field" title="Puts the mount emulator at the far end of the mount's link: a virtual serial pair (com0com, not shipped), the server on the first port and the emulator on the second, or udp (or udp:11880) for a Wi-Fi mount. Several, separated by spaces, one for each slot. Leave empty for none.">
                         <span>Mount emulator <small class="muted">COM21:COM22 or udp, empty for none</small></span>
@@ -819,6 +832,7 @@ else
     private bool _disk, _defender;
     private string _usb = "";
     private string _emulator = "";
+    private string _cameras = "";
     private LoadScenario? _picked;
     private IReadOnlyList<string> _pickedProblems = [];
     private string? _loadError;
@@ -830,7 +844,7 @@ else
         _scenarios = [.. _loadFiles.List().Where(f => !f.Name.StartsWith("limits", StringComparison.OrdinalIgnoreCase))];
         _scenario = _scenarios.Any(f => f.Name == State.LoadScenario) ? State.LoadScenario : _scenarios.FirstOrDefault()?.Name;
         (_minutes, _clients, _slots) = (State.LoadMinutes, Math.Max(1, State.LoadClients), State.LoadSlots);
-        (_cpu, _disk, _defender, _usb, _emulator) = (State.LoadCpu, State.LoadDisk, State.LoadDefender, State.LoadUsb, State.LoadEmulator);
+        (_cpu, _disk, _defender, _usb, _emulator, _cameras) = (State.LoadCpu, State.LoadDisk, State.LoadDefender, State.LoadUsb, State.LoadEmulator, State.LoadCameras);
         await PickScenarioAsync();
     }
 
@@ -850,7 +864,7 @@ else
         State.LoadMinutes = _minutes;
         State.LoadClients = Math.Max(1, _clients);
         State.LoadSlots = _slots;
-        (State.LoadCpu, State.LoadDisk, State.LoadDefender, State.LoadUsb, State.LoadEmulator) = (Math.Clamp(_cpu, 0, 100), _disk, _defender, _usb, _emulator);
+        (State.LoadCpu, State.LoadDisk, State.LoadDefender, State.LoadUsb, State.LoadEmulator, State.LoadCameras) = (Math.Clamp(_cpu, 0, 100), _disk, _defender, _usb, _emulator, _cameras);
     }
 
     /// <summary>Checks the choices as the command line does, then runs the scenario through the same safety dialog as the other tests.</summary>
@@ -882,6 +896,9 @@ else
         var args = new LoadArgs { Scenario = scenario.Id, Minutes = _minutes, Clients = Math.Max(1, _clients), Slots = slots,
             CpuPercent = Math.Clamp(_cpu, 0, 100), Disk = _disk, Defender = _defender, UsbTopology = string.IsNullOrWhiteSpace(_usb) ? null : _usb,
             Emulators = _emulator.Split([' ', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) };
+        var (cameras, cameraProblem) = LoadGuided.ParseCameras(_cameras);
+        if (cameraProblem is not null) { _loadError = cameraProblem; return; }
+        args = args with { Cameras = cameras };
         if (_minutes is <= 0) { _loadError = "Minutes must be a whole number more than 0."; return; }
         if ((LoadCli.Check(args, codebase, options.Mount) ?? LoadCli.CheckScenario(scenario, options.AllowMotion, options.Mount)) is { } problem)
         {

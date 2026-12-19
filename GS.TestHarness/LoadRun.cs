@@ -28,6 +28,9 @@ internal sealed record LoadRunPlan(TestTarget Target, Codebase Server, RunOption
     /// <summary>Whether the run's report is saved; a tier's own runs are not, only the report the tier makes of them.</summary>
     public bool Save { get; init; } = true;
 
+    /// <summary>Asks the user for a guided scenario's steps (the console at the command line, a banner on the web); null for none.</summary>
+    public ILoadPrompter? Prompter { get; init; }
+
     /// <summary>The server's source, for a tier 2 code review.</summary>
     public SourceLocator? Source { get; init; }
 }
@@ -75,6 +78,9 @@ internal static class LoadRun
             emulatorSpecs.Add(spec);
         }
         var slots = server == Codebase.GSMounts ? args.Slots ?? [.. scenario.Slots] : [];
+
+        // A real mount's setup comes first: the run won't start until the topology and cameras are filled in.
+        if (LoadGuided.SetupProblem(scenario, args.UsbTopology, args.Cameras) is { } setup) return new LoadOutcome { Failure = setup, BadOptions = true };
 
         // The limits and the run to compare with, before anything connects: a bad file or reference is refused, not found out after a long run.
         var (limits, baseline, setupProblem) = await PrepareAsync(args, scenario, target, store);
@@ -132,7 +138,7 @@ internal static class LoadRun
                 Length = length, ClientScale = args.Clients ?? 1, AllowMotion = options.AllowMotion, CallTimeout = callTimeout, CsvPath = csvPath,
                 OnProgress = progress,
                 ServerFigures = new ServerFigureReader(api is null ? null : api.ReadAsync), ServerSampleInterval = SampleInterval,
-                Faults = emulators
+                Faults = emulators, Prompter = plan.Prompter
             },
             (_, number) => OpenAsync(slots.Count > 1 ? target with { ProgId = GsMountsNames.DriverFor(slots[(number - 1) % slots.Count]) } : target, callTimeout));
         if (engine.Problem() is { } problem) return new LoadOutcome { Failure = problem, BadOptions = true };
@@ -178,7 +184,7 @@ internal static class LoadRun
         if (host.PcCpuAvg > 90 && generatorPlan.CpuPercent == 0)
             result.Notes.Add($"The PC averaged {host.PcCpuAvg:0}% CPU with no CPU load generator on: something else was using it, which will have slowed the calls.");
 
-        var report = LoadReportBuilder.Build(id, target, options, identity, started, scenario, result, limits, baseline, pc, host, generators?.Running);
+        var report = LoadReportBuilder.Build(id, target, options, identity, started, scenario, result, limits, baseline, pc, host, generators?.Running, args.Cameras);
         if (!plan.Save) return new LoadOutcome { Report = report, Result = result };
         try
         {
@@ -269,7 +275,7 @@ internal static class LoadRun
         var lastMinute = 0;
         try
         {
-            var outcome = await ExecuteAsync(new LoadRunPlan(target, server, options, args, scenario, store) { FollowsUp = followsUp, Source = source },
+            var outcome = await ExecuteAsync(new LoadRunPlan(target, server, options, args, scenario, store) { FollowsUp = followsUp, Source = source, Prompter = PrompterOverride ?? new ConsolePrompter() },
                 warnings => Task.FromResult(Cli.GateAnswer(warnings, gatePolicy)), null,
                 p =>
                 {
@@ -321,6 +327,9 @@ internal static class LoadRun
             Console.CancelKeyPress -= onCancel;
         }
     }
+
+    /// <summary>For the harness's own tests: answers a guided run's prompts instead of the console.</summary>
+    internal static ILoadPrompter? PrompterOverride { get; set; }
 
     /// <summary>For the harness's own tests: every run is this long, so a tier's several runs are seconds, not minutes.</summary>
     internal static TimeSpan? LengthOverride { get; set; }

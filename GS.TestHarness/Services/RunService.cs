@@ -158,6 +158,43 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
         }
     }
 
+    /// <summary>A guided Load run's step waiting for the user: what to do, and by when to say it's done (null when none is).</summary>
+    public PendingPrompt? PendingPrompt { get; private set; }
+
+    private TaskCompletionSource<bool>? _promptTcs;
+
+    /// <summary>The user said the step <see cref="PendingPrompt"/> asks for is done.</summary>
+    public void AnswerPrompt()
+    {
+        lock (_gate) _promptTcs?.TrySetResult(true);
+    }
+
+    private sealed class WebPrompter(RunService owner) : ILoadPrompter
+    {
+        public async Task<bool> AskAsync(string text, TimeSpan wait, CancellationToken token)
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (owner._gate)
+            {
+                owner._promptTcs = tcs;
+                owner.PendingPrompt = new PendingPrompt(text, DateTimeOffset.Now, DateTimeOffset.Now + wait);
+            }
+            owner.RaiseChanged();
+            try { return await tcs.Task.WaitAsync(wait, token); }
+            catch (TimeoutException) { return false; }
+            catch (OperationCanceledException) { return false; }
+            finally
+            {
+                lock (owner._gate)
+                {
+                    owner._promptTcs = null;
+                    owner.PendingPrompt = null;
+                }
+                owner.RaiseChanged();
+            }
+        }
+    }
+
     /// <summary>The user's answer to <paramref name="request"/> (ignored if it has already been answered).</summary>
     public void ResolveGate(GateRequest request, GateDecision decision)
     {
@@ -283,7 +320,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
                 reserved = true;
             }
             token.ThrowIfCancellationRequested();
-            var outcome = await LoadRun.ExecuteAsync(new LoadRunPlan(target, server, options, args, scenario, store) { FollowsUp = followsUp, Source = source },
+            var outcome = await LoadRun.ExecuteAsync(new LoadRunPlan(target, server, options, args, scenario, store) { FollowsUp = followsUp, Source = source, Prompter = new WebPrompter(this) },
                 warnings => AskGateAsync(warnings, token),
                 text => { lock (_gate) Status = text; RaiseChanged(); },
                 p => { LoadProgress = p; RaiseChanged(); },
@@ -624,3 +661,6 @@ public sealed record FinishedInfo(string Message, bool Stopped, IReadOnlyList<Ru
 
 /// <summary>The warnings a run is asking the user about before it moves the mount.</summary>
 public sealed record GateRequest(IReadOnlyList<string> Warnings);
+
+/// <summary>A step of a guided Load run that the user is being asked to do.</summary>
+public sealed record PendingPrompt(string Text, DateTimeOffset Shown, DateTimeOffset Deadline);
