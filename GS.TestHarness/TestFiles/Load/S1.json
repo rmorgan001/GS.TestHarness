@@ -1,0 +1,21 @@
+// From the performance test plan. 1 Simulator mount, 500 ms poll, no clients (one client reads Tracking every 5 s, since a scenario needs a client), UI closed: close the browser yourself.
+{
+  "id": "S1",
+  "name": "Idle",
+  "minutes": 15,
+  "slots": [1],
+  "poll": {
+    "server": "500ms"
+  },
+  "clients": [
+    { "name": "watch", "count": 1, "read": ["Tracking"], "hz": 0.2 }
+  ],
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": false,
+    "mount": "simulator"
+  }
+}

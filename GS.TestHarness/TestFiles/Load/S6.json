@@ -1,0 +1,22 @@
+// From the performance test plan. S3 plus the 3D view on the PC, 2 LAN browsers on Overview and 2 phones on /hc. The harness can't open those: open them before you press Run, and note it in the report.
+{
+  "id": "S6",
+  "name": "UI load",
+  "minutes": 15,
+  "slots": [1, 2, 3, 4, 5, 6],
+  "poll": {
+    "server": "100ms"
+  },
+  "clients": [
+    { "name": "imaging", "count": 6, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 6, "pulse": { "every": "2s", "axes": "both", "ms": [50, 500] } }
+  ],
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": true,
+    "mount": "simulator"
+  }
+}

@@ -1,16 +1,23 @@
+// From the performance test plan. 6 slots, PulseGuide every 1 s on both axes, plus a slew every 60 s on two slots (clients 1 and 2 go to slots 1 and 2).
 {
   "id": "S5",
   "name": "Guiding storm",
   "minutes": 15,
-  "slots": [1],
-  "poll": { "server": "100ms" },
+  "slots": [1, 2, 3, 4, 5, 6],
+  "poll": {
+    "server": "100ms"
+  },
   "clients": [
-    { "name": "imaging", "count": 1, "read": ["RightAscension", "Declination", "Slewing", "Tracking"], "hz": 4 },
-    { "name": "guider", "count": 1, "pulse": { "every": "1s", "axes": "both", "ms": [50, 500] } },
-    { "name": "planetarium", "count": 1, "slew": { "every": "60s", "within": "limits" } },
-    { "name": "extra", "count": 4, "read": ["RightAscension", "Declination"], "hz": 4 }
+    { "name": "imaging", "count": 6, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 6, "pulse": { "every": "1s", "axes": "both", "ms": [50, 500] } },
+    { "name": "planetarium", "count": 2, "slew": { "every": "60s", "within": "limits" } }
   ],
-  "events": [ { "at": "5m", "client": "extra", "do": "drop" }, { "at": "7m", "client": "extra", "do": "stall" } ],
-  "load": { "cpu": 0, "disk": false },
-  "needs": { "motion": true, "mount": "simulator" }
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": true,
+    "mount": "simulator"
+  }
 }

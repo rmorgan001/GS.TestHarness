@@ -1,0 +1,21 @@
+// From the performance test plan. 6 slots at the minimum 10 ms poll, no clients (one light reader per slot).
+{
+  "id": "S4",
+  "name": "Fast polling",
+  "minutes": 15,
+  "slots": [1, 2, 3, 4, 5, 6],
+  "poll": {
+    "server": "10ms"
+  },
+  "clients": [
+    { "name": "watch", "count": 6, "read": ["Tracking"], "hz": 0.2 }
+  ],
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": false,
+    "mount": "simulator"
+  }
+}

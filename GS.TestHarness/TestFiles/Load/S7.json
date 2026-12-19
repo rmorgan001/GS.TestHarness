@@ -1,0 +1,23 @@
+// From the performance test plan. S3 plus a CPU hog at 80% of all cores, a disk-heavy copy and a Defender quick scan.
+{
+  "id": "S7",
+  "name": "Busy PC",
+  "minutes": 15,
+  "slots": [1, 2, 3, 4, 5, 6],
+  "poll": {
+    "server": "100ms"
+  },
+  "clients": [
+    { "name": "imaging", "count": 6, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 6, "pulse": { "every": "2s", "axes": "both", "ms": [50, 500] } }
+  ],
+  "load": {
+    "cpu": 80,
+    "disk": true,
+    "defender": true
+  },
+  "needs": {
+    "motion": true,
+    "mount": "simulator"
+  }
+}

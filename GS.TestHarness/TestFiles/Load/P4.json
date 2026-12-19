@@ -1,0 +1,22 @@
+// Pulse test P4. Open the 3D view, two LAN browsers and two phones by hand before you press Run. Judges GC pauses and the Starting handlers.
+{
+  "id": "P4",
+  "name": "Pulses with the UI busy",
+  "minutes": 15,
+  "slots": [1, 2, 3, 4, 5, 6],
+  "poll": {
+    "server": "100ms"
+  },
+  "clients": [
+    { "name": "imaging", "count": 6, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 6, "pulse": { "every": "1s", "axes": "both", "ms": [50, 500] } }
+  ],
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": true,
+    "mount": "simulator"
+  }
+}
