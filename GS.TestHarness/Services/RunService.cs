@@ -35,6 +35,20 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
     /// <summary>Raised (on a worker thread) whenever the run's state or findings change.</summary>
     public event Action? Changed;
 
+    /// <summary>
+    /// Tells every listener, each on its own: the run belongs to the app, not to a page, so a page whose circuit has closed (its
+    /// handler throws, as it should have been unsubscribed) must not stop the run, nor stop the other pages hearing about it.
+    /// </summary>
+    private void RaiseChanged()
+    {
+        if (Changed is not { } changed) return;
+        foreach (var listener in changed.GetInvocationList().Cast<Action>())
+        {
+            try { listener(); }
+            catch (Exception ex) { log.LogDebug(ex, "A listener of the run's changes failed; the run goes on."); }
+        }
+    }
+
     public bool IsRunning { get; private set; }
     public TestTarget? Target { get; private set; }
     private bool _connected;
@@ -124,7 +138,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
             PendingGate = request;
             Status = "Waiting for you: Proceed, Skip or Stop before the mount moves.";
         }
-        Changed?.Invoke();
+        RaiseChanged();
         await using var _ = token.Register(() => tcs.TrySetResult(GateDecision.Stop));
         try
         {
@@ -140,7 +154,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
                 _gateTcs = null;
                 PendingGate = null;
             }
-            Changed?.Invoke();
+            RaiseChanged();
         }
     }
 
@@ -173,7 +187,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
         if (Tiers.Problem(options, followsUp, conformU is not null) is { } problem)
         {
             Status = $"Can't run tier {options.Tier}: {problem}";
-            Changed?.Invoke();
+            RaiseChanged();
             return false;
         }
         CancellationToken runToken;
@@ -200,7 +214,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
             _cts = new CancellationTokenSource();
             runToken = _cts.Token;
         }
-        Changed?.Invoke();
+        RaiseChanged();
         _ = Task.Run(() => RunOneAsync(target, options, conformU, followsUp, runToken, chain));
         return true;
     }
@@ -213,7 +227,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
             Status = "Stopping…";
             _cts?.Cancel();
         }
-        Changed?.Invoke();
+        RaiseChanged();
     }
 
     private async Task RunOneAsync(TestTarget target, RunOptions options, ConformULog? conformU, RunReport? followsUp,
@@ -290,7 +304,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
                     StartedAt = DateTimeOffset.Now;
                     _results.Clear();
                 }
-                Changed?.Invoke();
+                RaiseChanged();
                 report = await RunAsync(session, target, options, conformU, next!.From, token);
                 if (report is not null) Collect(report);
             }
@@ -383,7 +397,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
                 _cts?.Dispose();
                 _cts = null;
             }
-            Changed?.Invoke();
+            RaiseChanged();
         }
     }
 
@@ -402,7 +416,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
     {
         if (!options.AllowMotion) return true;
         lock (_gate) Status = $"{after}. Sending the mount home…";
-        Changed?.Invoke();
+        RaiseChanged();
         HomeStatus status;
         try
         {
@@ -439,7 +453,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
             var previous = await store.LatestForAsync(target);
             // What the summary compares with and the clock estimates from: a like-for-like run, not just the newest one.
             PreviousReport = (await store.ListAsync()).FirstOrDefault(r => ReportStore.Comparable(r, target, options.Tier, conformU is not null));
-            Changed?.Invoke();
+            RaiseChanged();
             report = await runner.RunAsync(session, target, options,
                 r =>
                 {
@@ -448,13 +462,13 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
                     if (r.Id == "Disconnected.Disconnect" && r.Outcome is Outcome.Pass or Outcome.Info) _connected = false;
                     lock (_gate) _results.Add(r);
                     CheckSafety(r);
-                    Changed?.Invoke();
+                    RaiseChanged();
                 },
                 p =>
                 {
                     Progress = p;
                     Status = (p.Group == "Done" ? "Finishing…" : $"Checking {p.Group} (group {p.GroupIndex + 1} of {p.GroupCount})");
-                    Changed?.Invoke();
+                    RaiseChanged();
                 },
                 token, openSession: () => OpenSession(target, options), previous: previous, conformU: conformU, followsUp: followsUp, onGate: warnings => AskGateAsync(warnings, token));
         }
@@ -490,7 +504,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
             }
             log.LogInformation("Run finished: {Label}: {Fail} failed, {Warn} warnings", report.Label, report.Count(Outcome.Fail), report.Count(Outcome.Warning));
         }
-        Changed?.Invoke();
+        RaiseChanged();
         return report;
     }
 }

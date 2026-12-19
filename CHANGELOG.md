@@ -11,6 +11,9 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 - **`--run Load` and a GS.Mounts server type, ready for the Load test.** The command line reads the Load options (`--scenario`, `--minutes`, `--slots`, `--clients`, `--cpu`, `--disk`, `--emulator`, `--compare`, `--limits`) and takes the server from `--progid` (COM) or `--host` (Alpaca), refusing both or neither. `--dry-run` says what it understood and refuses a scenario that can't run there (S3 off GS.Mounts, S10-S15 without `--mount real`); the engine itself comes later. GS.Mounts is a new COM server type with its own saved source folder.
 - **Somewhere for the Load test's files.** The built-in scenarios and limits will ship in `TestFiles\Load` beside the app. A copy in `Documents\GS.TestHarness\Load` replaces the built-in file of the same name, so nothing has to be edited in the install folder.
 
+### Fixed
+- **A run no longer depends on the pages watching it.** Each listener to a run's progress is now told on its own, so a browser tab that has closed (or any page that fails) can't stop the run or keep the other pages from hearing about it. This matters most for long runs.
+
 ## [1.3.4] - 2026-12-11
 
 ### Changed
