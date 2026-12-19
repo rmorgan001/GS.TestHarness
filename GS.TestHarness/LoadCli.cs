@@ -122,6 +122,16 @@ public static class LoadCli
         }, null);
     }
 
+    /// <summary>Whether a scenario's needs are met: it moves the mount only with Motion on, and runs against the mount it was written for.</summary>
+    public static string? CheckScenario(LoadScenario scenario, bool motion, MountKind mount)
+    {
+        if (scenario.Needs.Motion && !motion) return $"{scenario.Id} slews or pulses the mount: add --motion.";
+        var wantsReal = scenario.Needs.Mount == "real";
+        if (wantsReal && mount != MountKind.RealMount) return $"{scenario.Id} runs against a real mount: add --mount real.";
+        if (!wantsReal && mount == MountKind.RealMount) return $"{scenario.Id} runs against a simulator, not a real mount.";
+        return null;
+    }
+
     /// <summary>Whether the options fit the server and the mount: a scenario that can't run here is refused, not run with less.</summary>
     public static string? Check(LoadArgs args, Codebase server, MountKind mount)
     {

@@ -140,7 +140,18 @@ public static class Cli
                 Console.Error.WriteLine($"--run Load: {loadProblem}");
                 return 2;
             }
-            if (Flag("--dry-run")) return LoadDryRun(target, server, options, loadArgs);
+            var (scenario, scenarioProblems) = await ResolveScenarioAsync(loadArgs, LoadFiles.For(store));
+            if (scenario is null)
+            {
+                foreach (var p in scenarioProblems) Console.Error.WriteLine($"--run Load: {p}");
+                return 2;
+            }
+            if (LoadCli.CheckScenario(scenario, options.AllowMotion, options.Mount) is { } mismatch)
+            {
+                Console.Error.WriteLine($"--run Load: {mismatch}");
+                return 2;
+            }
+            if (Flag("--dry-run")) return LoadDryRun(target, server, options, loadArgs, scenario);
             // The engine comes in a later step: say so, rather than run something else.
             Console.Error.WriteLine("--run Load: the Load test's engine isn't built yet; only --dry-run works so far.");
             return 1;
@@ -221,19 +232,39 @@ public static class Cli
     }
 
     /// <summary>--run Load --dry-run: what was understood from the command line. Nothing is connected or moved.</summary>
-    private static int LoadDryRun(TestTarget target, Codebase server, RunOptions options, LoadArgs load)
+    private static int LoadDryRun(TestTarget target, Codebase server, RunOptions options, LoadArgs load, LoadScenario scenario)
     {
         Console.WriteLine($"Dry run of the Load test for {target.Display}: nothing is connected and the mount is not moved.");
         Console.WriteLine($"Server: {server.ServerDescription()}{(server == Codebase.GSMounts ? " (GS.Mounts)" : "")}.");
-        Console.WriteLine($"Scenario: {load.ScenarioId}{(load.IsBuiltIn ? "" : " (file)")}" +
-                          $"{(load.Minutes is { } m ? $", {m} minutes" : ", its own length")}" +
+        Console.WriteLine($"Scenario: {scenario.Id}, {scenario.Name}{(load.IsBuiltIn ? "" : " (file)")}" +
+                          $"{(load.Minutes is { } m ? $", {m} minutes" : $", {scenario.Minutes:0.##} minutes")}" +
                           $"{(load.Clients is { } c ? $", client counts x{c}" : "")}.");
+        foreach (var client in scenario.Clients)
+        {
+            var count = Math.Max(1, client.Count * (load.Clients ?? 1));
+            var does = new List<string>();
+            if (client.Read.Length > 0) does.Add($"reads {string.Join(", ", client.Read)} at {client.Hz:0.##} Hz");
+            if (client.Pulse is { } pulse) does.Add($"pulses {pulse.Axes} every {pulse.Every}, {pulse.Ms[0]}-{pulse.Ms[1]} ms");
+            if (client.Slew is { } slew) does.Add($"slews every {slew.Every}");
+            Console.WriteLine($"  {count} x {client.Name}: {string.Join("; ", does)}.");
+        }
+        foreach (var e in scenario.Events)
+            Console.WriteLine($"  at {e.At}: {e.Do}{(e.Do == "prompt" ? $" \"{e.Text}\"" : $" {e.Client}")}.");
         if (load.Slots is { } slots)
             Console.WriteLine("Slots: " + string.Join(", ", slots.Select(n => $"ASCOM.GS.Mounts.Telescope{n}")) + ".");
         Console.WriteLine($"Load generators: CPU {load.CpuPercent}%, disk {(load.Disk ? "on" : "off")}; " +
                           (load.Emulators.Count > 0 ? $"mount emulator on {string.Join(", ", load.Emulators)}." : "no mount emulator."));
         Console.WriteLine($"Motion {(options.AllowMotion ? "on" : "off")}, mount {options.Mount.ToString().ToLowerInvariant()}.");
         return 0;
+    }
+
+    /// <summary>The scenario the command line names: a built-in one (the file shipped, or the user's own copy of it) or a file path.</summary>
+    private static async Task<(LoadScenario? Scenario, IReadOnlyList<string> Problems)> ResolveScenarioAsync(LoadArgs load, LoadFiles files)
+    {
+        if (!load.IsBuiltIn) return await LoadScenarios.LoadAsync(load.Scenario);
+        if (files.Find(load.ScenarioId + ".json") is not { } file)
+            return (null, [$"the built-in scenario file {load.ScenarioId}.json isn't available (looked in {files.BuiltInFolder} and {files.UserFolder})."]);
+        return await LoadScenarios.LoadAsync(file.Path);
     }
 
     private static async Task<int> RunOneAsync(TestTarget target, RunOptions options, SourceLocator locator,

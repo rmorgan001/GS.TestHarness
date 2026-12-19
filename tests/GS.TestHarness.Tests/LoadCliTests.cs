@@ -142,4 +142,17 @@ public class LoadCliTests
         Assert.Equal(TargetKind.Com, TestTarget.KindOf(Codebase.GSServer));
         Assert.Equal(TargetKind.Alpaca, TestTarget.KindOf(Codebase.GreenSwampAlpaca));
     }
+
+    [Fact]
+    public void A_scenarios_own_needs_are_checked_against_motion_and_the_mount()
+    {
+        var moving = new LoadScenario { Id = "T", Needs = new LoadNeeds { Motion = true, Mount = "simulator" } };
+        Assert.Null(LoadCli.CheckScenario(moving, true, MountKind.Simulator));
+        Assert.Null(LoadCli.CheckScenario(moving, true, MountKind.Unknown));
+        Assert.Contains("--motion", LoadCli.CheckScenario(moving, false, MountKind.Simulator));
+        Assert.Contains("not a real mount", LoadCli.CheckScenario(moving, true, MountKind.RealMount));
+        var real = new LoadScenario { Id = "T", Needs = new LoadNeeds { Motion = false, Mount = "real" } };
+        Assert.Null(LoadCli.CheckScenario(real, false, MountKind.RealMount));
+        Assert.Contains("--mount real", LoadCli.CheckScenario(real, false, MountKind.Simulator));
+    }
 }
