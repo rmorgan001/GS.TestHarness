@@ -15,6 +15,13 @@
     <None Include="..\LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The Load test's built-in scenarios and limits ship beside the app (and in the release zip). The other TestFiles are the tests' own. The Web SDK already
+       treats *.json as Content, so those are updated, not added again. -->
+  <ItemGroup>
+    <Content Include="TestFiles\Load\**" Exclude="TestFiles\Load\**\*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="TestFiles\Load\**\*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="ASCOM.Alpaca.Components" Version="3.1.0" />
     <PackageReference Include="ASCOM.Com.Components" Version="3.1.0" />

@@ -9,6 +9,7 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 ### Changed
 - **Report references know three tests, ready for the Load test.** A report now has a test kind (conformance check, ConformU debug log test or Load test) in place of a ConformU yes/no, and `RLT` references (such as `1-RLT0001`) are found like `RAC` and `RCU` ones. Existing reports and references are unchanged.
 - **`--run Load` and a GS.Mounts server type, ready for the Load test.** The command line reads the Load options (`--scenario`, `--minutes`, `--slots`, `--clients`, `--cpu`, `--disk`, `--emulator`, `--compare`, `--limits`) and takes the server from `--progid` (COM) or `--host` (Alpaca), refusing both or neither. `--dry-run` says what it understood and refuses a scenario that can't run there (S3 off GS.Mounts, S10-S15 without `--mount real`); the engine itself comes later. GS.Mounts is a new COM server type with its own saved source folder.
+- **Somewhere for the Load test's files.** The built-in scenarios and limits will ship in `TestFiles\Load` beside the app. A copy in `Documents\GS.TestHarness\Load` replaces the built-in file of the same name, so nothing has to be edited in the install folder.
 
 ## [1.3.4] - 2026-12-11
 
