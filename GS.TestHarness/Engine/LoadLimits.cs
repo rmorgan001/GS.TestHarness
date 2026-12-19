@@ -1,0 +1,194 @@
+﻿/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published
+    by the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace GS.TestHarness.Engine;
+
+/// <summary>
+/// One limit of <c>limits.json</c>: a figure, the most it may be, and where the figure comes from. Only the client's own timings
+/// can be measured yet; a limit that needs the server, the emulator, the process or the mount is shown as <b>not measured</b>
+/// (never as a pass) until those readers exist.
+/// </summary>
+public sealed record LoadLimit
+{
+    public string Id { get; init; } = "";
+    public string Title { get; init; } = "";
+
+    /// <summary>Where the figure comes from: client (the harness's own timings), server, emulator, process, health or mount.</summary>
+    public string Source { get; init; } = "client";
+
+    /// <summary>"service" (the call alone) or "delay" (how late it began); client limits only.</summary>
+    public string Measure { get; init; } = "service";
+
+    /// <summary>"properties" (every member but the methods), "all", or member names such as ["PulseGuide"].</summary>
+    public List<string> Members { get; init; } = ["properties"];
+
+    /// <summary>50, 95, 99, 100 for the largest, or 0 for a figure that is not a distribution (a CPU average).</summary>
+    public int Percentile { get; init; } = 99;
+
+    /// <summary>The figure may not be more than this.</summary>
+    public double Max { get; init; }
+
+    public string Unit { get; init; } = "ms";
+
+    /// <summary>The limit only applies when the client is on the server's own PC.</summary>
+    public bool SamePc { get; init; }
+
+    /// <summary>The scenarios it applies to (empty: all).</summary>
+    public List<string> Scenarios { get; init; } = [];
+}
+
+/// <summary>A limit's verdict in a report: what was measured, against what, and whether it passed.</summary>
+public sealed record LoadLimitRow(string Id, string Title, string Limit, string? Measured, string Status, string? Why = null)
+{
+    public const string Pass = "pass", Fail = "fail", NotMeasured = "not measured";
+}
+
+/// <summary>The limits a run is judged against, and the file they came from.</summary>
+public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, string Origin)
+{
+    /// <summary>The methods of the interface the clients call; every other member the engine times is a property.</summary>
+    public static readonly HashSet<string> Methods = new(["PulseGuide", "SlewToCoordinatesAsync", "SyncToCoordinates", "AbortSlew"], StringComparer.Ordinal);
+
+    static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNameCaseInsensitive = true, ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
+
+    sealed record FileShape(List<LoadLimit>? Limits);
+
+    /// <summary>Reads a limits file; every problem is reported, and a file with any is refused.</summary>
+    public static (LoadLimitSet? Set, IReadOnlyList<string> Problems) Parse(string json, string file, string origin)
+    {
+        FileShape? shape;
+        try { shape = JsonSerializer.Deserialize<FileShape>(json, Json); }
+        catch (JsonException ex) { return (null, [$"{file}: {ex.Message}"]); }
+        if (shape?.Limits is not { Count: > 0 } limits) return (null, [$"{file}: it has no \"limits\"."]);
+        var problems = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var l in limits)
+        {
+            var name = l.Id.Length == 0 ? "a limit with no id" : $"limit {l.Id}";
+            if (l.Id.Length == 0 || !seen.Add(l.Id)) problems.Add($"{file}: {name}: ids must be given, and be different.");
+            if (l.Source is not ("client" or "server" or "emulator" or "process" or "health" or "mount"))
+                problems.Add($"{file}: {name}: source \"{l.Source}\" isn't client, server, emulator, process, health or mount.");
+            if (l.Measure is not ("service" or "delay")) problems.Add($"{file}: {name}: measure \"{l.Measure}\" isn't service or delay.");
+            if (l.Percentile is not (0 or 50 or 95 or 99 or 100)) problems.Add($"{file}: {name}: percentile {l.Percentile} isn't 50, 95, 99, 100 (the largest) or 0 (a single figure).");
+            if (l.Max <= 0) problems.Add($"{file}: {name}: max must be more than 0.");
+            if (l.Members.Count == 0) problems.Add($"{file}: {name}: members is empty.");
+        }
+        return problems.Count > 0 ? (null, problems) : (new LoadLimitSet(limits, file, origin), []);
+    }
+
+    /// <summary>Judges a run: one row for every limit that applies to the scenario.</summary>
+    public List<LoadLimitRow> Evaluate(string scenarioId, IReadOnlyList<LoadMemberRow> members, bool clientOnServerPc)
+    {
+        var rows = new List<LoadLimitRow>();
+        foreach (var l in Limits)
+        {
+            if (l.Scenarios.Count > 0 && !l.Scenarios.Contains(scenarioId, StringComparer.OrdinalIgnoreCase)) continue;
+            var limit = $"{(l.Percentile == 100 ? "max " : l.Percentile == 0 ? "" : "p" + l.Percentile + " ")}≤ {Fmt(l.Max)} {l.Unit}";
+            if (l.Source != "client")
+            {
+                rows.Add(new(l.Id, l.Title, limit, null, LoadLimitRow.NotMeasured,
+                    $"needs the {l.Source}'s figures, which the harness doesn't read yet"));
+                continue;
+            }
+            if (l.SamePc && !clientOnServerPc)
+            {
+                rows.Add(new(l.Id, l.Title, limit, null, LoadLimitRow.NotMeasured, "the client isn't on the server's PC"));
+                continue;
+            }
+            var chosen = members.Where(m => m.Calls > 0 && Selects(l, m.Member)).ToList();
+            if (chosen.Count == 0)
+            {
+                rows.Add(new(l.Id, l.Title, limit, null, LoadLimitRow.NotMeasured, "the scenario makes no such calls"));
+                continue;
+            }
+            var worst = chosen.Select(m => (m.Member, Value: Figure(l, m))).MaxBy(x => x.Value);
+            var status = worst.Value <= l.Max ? LoadLimitRow.Pass : LoadLimitRow.Fail;
+            rows.Add(new(l.Id, l.Title, limit, $"{Fmt(worst.Value)} {l.Unit}{(chosen.Count > 1 || l.Members[0] == "properties" ? " (" + worst.Member + ")" : "")}", status));
+        }
+        return rows;
+    }
+
+    static bool Selects(LoadLimit l, string member)
+        => l.Members.Contains("all") || (l.Members.Contains("properties") && !Methods.Contains(member)) || l.Members.Contains(member, StringComparer.Ordinal);
+
+    static double Figure(LoadLimit l, LoadMemberRow m) => (l.Measure, l.Percentile) switch
+    {
+        ("service", 50) => m.ServiceP50, ("service", 95) => m.ServiceP95, ("service", 99) => m.ServiceP99, ("service", _) => m.ServiceMax,
+        (_, 50) => m.DelayP50, (_, 95) => m.DelayP95, (_, 99) => m.DelayP99, _ => m.DelayMax
+    };
+
+    static string Fmt(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+
+    /// <summary>Whether a client reaching this target is on the server's own PC: a COM driver always is; an Alpaca host must be this machine.</summary>
+    public static bool IsSamePc(TestTarget target)
+        => target.Kind == TargetKind.Com
+           || target.Host.Trim().ToLowerInvariant() is "localhost" or "127.0.0.1" or "::1" or "[::1]"
+           || string.Equals(target.Host.Trim(), Environment.MachineName, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>How a run compares with an earlier one: each member's p99s, and the limits that changed.</summary>
+public sealed record LoadComparison
+{
+    public string BaselineId { get; init; } = "";
+    public string BaselineReference { get; init; } = "";
+    public DateTimeOffset BaselineStarted { get; init; }
+    public List<LoadComparisonRow> Rows { get; init; } = [];
+    public List<string> LimitChanges { get; init; } = [];
+    public List<string> Notes { get; init; } = [];
+
+    /// <summary>A figure that moved by more than this share of the earlier one counts as changed.</summary>
+    public const double Noticeable = 0.2;
+
+    public static LoadComparison Build(RunReport baseline, LoadSummary now, IReadOnlyList<LoadLimitRow> nowLimits)
+    {
+        var before = baseline.Load!;
+        var result = new LoadComparison { BaselineId = baseline.Id, BaselineReference = baseline.Reference, BaselineStarted = baseline.Started };
+        if (before.ScenarioId != now.ScenarioId) result.Notes.Add($"The earlier run was scenario {before.ScenarioId}, not {now.ScenarioId}: the figures are not like for like.");
+        if (!string.Equals(before.Machine, now.Machine, StringComparison.OrdinalIgnoreCase)) result.Notes.Add($"The earlier run was on {before.Machine ?? "another PC"}.");
+        foreach (var m in now.Members)
+        {
+            var b = before.Members.FirstOrDefault(x => x.Member == m.Member);
+            if (b is null) continue;
+            result.Rows.Add(new LoadComparisonRow(m.Member, "service p99", b.ServiceP99, m.ServiceP99));
+            result.Rows.Add(new LoadComparisonRow(m.Member, "delay p99", b.DelayP99, m.DelayP99));
+            if (b.Errors != m.Errors) result.Rows.Add(new LoadComparisonRow(m.Member, "errors", b.Errors, m.Errors));
+        }
+        foreach (var n in nowLimits)
+        {
+            var b = before.Limits.FirstOrDefault(x => x.Id == n.Id);
+            if (b is not null && b.Status != n.Status) result.LimitChanges.Add($"{n.Title}: {b.Status} → {n.Status}");
+        }
+        return result;
+    }
+}
+
+/// <summary>One figure, before and after. Lower is better for all of them.</summary>
+public sealed record LoadComparisonRow(string Member, string Figure, double Before, double After)
+{
+    [JsonIgnore]
+    public double? Change => Before > 0 ? (After - Before) / Before : null;
+
+    [JsonIgnore]
+    public string Verdict => Change is { } c ? (c > LoadComparison.Noticeable ? "slower" : c < -LoadComparison.Noticeable ? "faster" : "same") : After > Before ? "worse" : "same";
+}

@@ -1,4 +1,4 @@
-/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+﻿/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published
@@ -128,17 +128,83 @@ public sealed class LoadReportTests : IDisposable
     }
 
     [Fact]
-    public async Task Limits_comparison_and_follow_up_are_refused_until_they_exist()
+    public async Task Follow_up_and_load_generators_are_refused_until_they_exist()
     {
         var store = new ReportStore(Path.Combine(_folder, "Reports"));
         var scenario = LoadScenarios.Parse(Scenario).Scenario!;
         foreach (var args in new[]
         {
-            new LoadArgs { Scenario = "T", Compare = "1-RLT0001" },
-            new LoadArgs { Scenario = "T", LimitsFile = "x.json" },
             new LoadArgs { Scenario = "T", Follow = "1-RLT0001" },
             new LoadArgs { Scenario = "T", CpuPercent = 50 }
         })
             Assert.Equal(2, await LoadRun.RunAsync(new TestTarget(), Codebase.GSServer, new RunOptions(), args, scenario, store, null, GateDecision.Stop));
+    }
+
+    [Fact]
+    public async Task A_bad_limits_file_or_compare_reference_is_refused_before_anything_connects()
+    {
+        var store = new ReportStore(Path.Combine(_folder, "Reports"));
+        Directory.CreateDirectory(_folder);
+        var bad = Path.Combine(_folder, "bad.json");
+        await File.WriteAllTextAsync(bad, "{ \"limits\": [ { \"id\": \"a\", \"max\": 0, \"percentile\": 42 } ] }");
+        var scenario = LoadScenarios.Parse(Scenario).Scenario! with { Minutes = 2.0 / 60 };
+        var opened = 0;
+        LoadRun.OpenOverride = (_, _) => { opened++; throw new InvalidOperationException("must not connect"); };
+        var options = new RunOptions { AllowMotion = true, Mount = MountKind.Simulator };
+        var target = new TestTarget { Codebase = Codebase.GSServer, ProgId = "ASCOM.Fake.Telescope" };
+        foreach (var args in new[]
+        {
+            new LoadArgs { Scenario = "T", LimitsFile = bad },
+            new LoadArgs { Scenario = "T", LimitsFile = Path.Combine(_folder, "missing.json") },
+            new LoadArgs { Scenario = "T", Compare = "1-RLT0099" }
+        })
+            Assert.Equal(2, await LoadRun.RunAsync(target, Codebase.GSServer, options, args, scenario, store, null, GateDecision.Stop));
+        Assert.Equal(0, opened);
+    }
+
+    [Fact]
+    public async Task A_run_is_judged_by_the_limits_and_a_slow_property_fails_it()
+    {
+        var fake = new FakeTelescope { Delays = { Members = { ["RightAscension"] = TimeSpan.FromMilliseconds(25) } } };
+        var (exit, store, markdown) = await RunAsync(fake);
+        Assert.Equal(1, exit);
+        var report = Assert.Single(await store.ListAsync());
+        var property = Assert.Single(report.Results, r => r.Id == "Load.Limit" && r.Member == "property-get");
+        Assert.Equal(Outcome.Fail, property.Outcome);
+        Assert.Contains("RightAscension", report.Load!.Limits.Single(l => l.Id == "property-get").Measured);
+        // The limits that need the server, the emulator or the process are skipped as not measured, not passed.
+        Assert.Equal(Outcome.Skipped, report.Results.Single(r => r.Member == "pulse-dispatch-p99").Outcome);
+        Assert.Contains(report.Load.Limits, l => l.Id == "process-cpu" && l.Status == LoadLimitRow.NotMeasured);
+        Assert.DoesNotContain(report.Load.Limits, l => l.Id == "cold-start"); // S9's
+        Assert.Contains("| Property get, client on the same PC |", markdown);
+        Assert.Contains("fail |", report.Load.ResultsRow);
+        Assert.StartsWith("| T |", report.Load.ResultsRow);
+    }
+
+    [Fact]
+    public async Task A_second_run_of_the_scenario_is_compared_with_the_first_and_a_chosen_report_can_be_named()
+    {
+        var (_, store, _) = await RunAsync(new FakeTelescope());
+        var first = Assert.Single(await store.ListAsync());
+        Assert.Null(first.Load!.Comparison);
+
+        // The same scenario again: compared with the earlier run, here slower.
+        var slow = new FakeTelescope { Delays = { Members = { ["RightAscension"] = TimeSpan.FromMilliseconds(25) } } };
+        var scenario = LoadScenarios.Parse(Scenario).Scenario! with { Minutes = 2.0 / 60 };
+        var number = 0;
+        LoadRun.OpenOverride = (_, _) => Task.FromResult<ITimedTelescopeSession>(new DirectSession(slow, Interlocked.Increment(ref number)));
+        var options = new RunOptions { AllowMotion = true, SafetyWarnings = true, Mount = MountKind.Simulator, CallTimeoutSeconds = 5 };
+        var target = new TestTarget { Codebase = Codebase.GSServer, ProgId = "ASCOM.Fake.Telescope" };
+        await LoadRun.RunAsync(target, Codebase.GSServer, options, new LoadArgs { Scenario = "T" }, scenario, store, null, GateDecision.Stop);
+        var second = (await store.ListAsync()).Single(r => r.Id != first.Id);
+        var cmp = Assert.IsType<LoadComparison>(second.Load!.Comparison);
+        Assert.Equal(first.Id, cmp.BaselineId);
+        Assert.Contains(cmp.Rows, r => r.Member == "RightAscension" && r.Figure == "service p99" && r.Verdict == "slower");
+        Assert.Contains(cmp.LimitChanges, c => c.Contains("pass → fail"));
+
+        // --compare names one; the first run was before any comparison existed, so ask for it by reference.
+        await LoadRun.RunAsync(target, Codebase.GSServer, options, new LoadArgs { Scenario = "T", Compare = first.Reference }, scenario, store, null, GateDecision.Stop);
+        var third = (await store.ListAsync()).OrderByDescending(r => r.Started).First();
+        Assert.Equal(first.Id, third.Load!.Comparison!.BaselineId);
     }
 }

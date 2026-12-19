@@ -149,6 +149,7 @@ public static class TestCatalog
             E("Load", "Run", "Say what a Load run did: the scenario, how many connections and calls, and for how long.", "The run's own counts.", "Info.", "Harness"),
             E("Load", "HarnessOverloaded", "Say when the harness itself fell behind, so its timings aren't blamed on the server.", "A call counts as harness-late when it began more than 50 ms after it was due while the client had finished its previous call.", "Fail when 1% or more of the calls were harness-late.", "Harness"),
             E("Load", "Errors", "Calls under load must not fail.", "Every call's error is counted by member and kind, with the first message.", "Fail for a member with any failed call.", "Harness"),
+            E("Load", "Limit", "A Load run is judged against the limits in limits.json, one finding per limit (the finding's member names the limit).", "The figure measured from the client's own timings against the limit's maximum; a limit that needs figures the harness doesn't read yet is skipped as not measured, never passed.", "Fail when the measured figure is over the limit; Pass when under; Skipped when not measured.", "Harness"),
             E("Load", "Hung", "Calls under load must answer.", "A call that doesn't answer within the call timeout is hung.", "Error for a member with any hung call.", "Harness"),
 
             // ---------- Connection ----------

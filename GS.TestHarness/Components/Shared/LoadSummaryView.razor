@@ -23,6 +23,26 @@
 {
     <p class="conformu-error"><b>Harness overloaded.</b> @Summary.OverloadReason</p>
 }
+@if (Summary.Limits.Count > 0)
+{
+    <h3>Limits <small class="muted">@Summary.LimitsFile</small></h3>
+    <table class="results">
+        <thead><tr><th>Limit</th><th class="num">Measured</th><th class="num">Limit</th><th>Result</th></tr></thead>
+        <tbody>
+            @foreach (var l in Summary.Limits)
+            {
+                <tr>
+                    <td>@l.Title</td>
+                    <td class="num">@(l.Measured ?? "–")</td>
+                    <td class="num">@l.Limit</td>
+                    <td><span class="badge @(l.Status == LoadLimitRow.Pass ? "pass" : l.Status == LoadLimitRow.Fail ? "fail" : "skipped")">@l.Status</span>
+                        @if (l.Why is not null) { <span class="muted small"> @l.Why</span> }</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+<h3>Members</h3>
 <table class="results">
     <thead>
         <tr><th>Member</th><th class="num">Calls</th><th class="num">Errors</th><th class="num">Hung</th>
@@ -61,6 +81,30 @@
     <p class="muted small">Scheduled calls given up on after a client fell behind: @string.Join(", ", Summary.MissedTicks.Select(k => $"{k.Key} {k.Value:N0}")).</p>
 }
 <p class="muted small">The harness's own lateness: p99 @F(Summary.HarnessLateP99) ms, worst @F(Summary.HarnessLateMax) ms.</p>
+@if (Summary.Comparison is { } cmp)
+{
+    <h3>Compared with <a href="reports/@cmp.BaselineId">@cmp.BaselineReference</a> <small class="muted">@cmp.BaselineStarted.ToString("yyyy-MM-dd HH:mm")</small></h3>
+    @foreach (var n in cmp.Notes) { <p class="muted small">@n</p> }
+    <table class="results">
+        <thead><tr><th>Member</th><th>Figure</th><th class="num">Before</th><th class="num">Now</th><th>Change</th></tr></thead>
+        <tbody>
+            @foreach (var r in cmp.Rows)
+            {
+                <tr>
+                    <td class="mono">@r.Member</td><td>@r.Figure</td><td class="num">@F(r.Before)</td><td class="num">@F(r.After)</td>
+                    <td><span class="@(r.Verdict is "slower" or "worse" ? "conformu-error" : null)">@(r.Change is { } c ? c.ToString("+0%;-0%;0%", System.Globalization.CultureInfo.InvariantCulture) + " " : "")@r.Verdict</span></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @foreach (var c in cmp.LimitChanges) { <p class="small">Limit changed: @c</p> }
+}
+@if (Summary.ResultsRow is not null)
+{
+    <h3>Results row <small class="muted">for the performance test plan</small></h3>
+    <pre class="mono small">@LoadReportBuilder.ResultsHeader
+@Summary.ResultsRow</pre>
+}
 @if (Summary.ErrorKinds.Count > 0)
 {
     <h3>Errors</h3>

@@ -48,13 +48,32 @@ public sealed record LoadSummary
     /// <summary>The run's CSV of every call, by file name (in the reports folder), or null if none was kept.</summary>
     public string? CsvFile { get; init; }
     public long CsvRows { get; init; }
+
+    /// <summary>The PC the harness ran on: runs are only compared like for like on the same one.</summary>
+    public string? Machine { get; init; }
+
+    /// <summary>The limits file the run was judged by ("limits.json (built-in)"), or null if it wasn't judged.</summary>
+    public string? LimitsFile { get; init; }
+
+    /// <summary>One row per limit that applies: what was measured, the limit, and pass, fail or not measured.</summary>
+    public List<LoadLimitRow> Limits { get; init; } = [];
+
+    /// <summary>One line, ready to paste into the performance test plan's Results table.</summary>
+    public string? ResultsRow { get; init; }
+
+    /// <summary>How the run compares with an earlier one, if there was one to compare with.</summary>
+    public LoadComparison? Comparison { get; init; }
 }
 
 /// <summary>Makes a Load run's report: the same <see cref="RunReport"/> the other tests save, so it is stored, listed and downloaded the same way.</summary>
 public static class LoadReportBuilder
 {
+    /// <summary>The columns of <see cref="LoadSummary.ResultsRow"/>.</summary>
+    public const string ResultsHeader = "| Scenario | Server | Date | Minutes | Connections | Property p99 (ms) | PulseGuide p99 (ms) | Errors | Hung | Result |";
+
     public static LoadSummary Summarise(LoadScenario scenario, LoadRunResult run) => new()
     {
+        Machine = Environment.MachineName,
         ScenarioId = scenario.Id,
         ScenarioName = scenario.Name,
         Seconds = run.Seconds,
@@ -77,7 +96,7 @@ public static class LoadReportBuilder
 
     /// <summary>The report of a run. Its findings are what can be said without the limits (the next build step): a run that was too late, calls that failed, calls that hung.</summary>
     public static RunReport Build(string id, TestTarget target, RunOptions options, DeviceIdentity identity, DateTimeOffset started,
-        LoadScenario scenario, LoadRunResult run)
+        LoadScenario scenario, LoadRunResult run, LoadLimitSet? limits = null, RunReport? baseline = null)
     {
         var results = new List<CheckResult>();
         CheckResult Make(string testId, string member, Outcome outcome, string message, string? expected = null, string? actual = null, string? fix = null)
@@ -104,6 +123,26 @@ public static class LoadReportBuilder
                     expected: "Every call answers.",
                     actual: run.ErrorKinds.FirstOrDefault(k => k.Member == m.Member && k.Kind == "Hung") is { } hung ? $"{hung.Kind} ×{hung.Count}" : null));
         }
+        var summary = Summarise(scenario, run);
+        if (limits is not null)
+        {
+            var rows = limits.Evaluate(scenario.Id, summary.Members, LoadLimitSet.IsSamePc(target));
+            foreach (var row in rows)
+            {
+                var outcome = row.Status switch { LoadLimitRow.Pass => Outcome.Pass, LoadLimitRow.Fail => Outcome.Fail, _ => Outcome.Skipped };
+                results.Add(Make("Load.Limit", row.Id, outcome,
+                    row.Status == LoadLimitRow.NotMeasured ? $"{row.Title}: not measured ({row.Why})." : $"{row.Title}: {row.Measured} against {row.Limit}.",
+                    expected: row.Limit, actual: row.Measured,
+                    fix: outcome == Outcome.Fail ? "Look at the CSV of every call for when it happened, and at the server's own figures for that time." : null));
+            }
+            summary = summary with
+            {
+                Limits = rows, LimitsFile = $"{limits.File} ({limits.Origin})",
+                Comparison = baseline?.Load is null ? null : LoadComparison.Build(baseline, summary, rows)
+            };
+        }
+        else if (baseline?.Load is not null) summary = summary with { Comparison = LoadComparison.Build(baseline, summary, []) };
+        summary = summary with { ResultsRow = ResultsRowOf(summary, started, target, results) };
         return new RunReport
         {
             Id = id,
@@ -115,8 +154,21 @@ public static class LoadReportBuilder
             Finished = DateTimeOffset.Now,
             Cancelled = run.Cancelled,
             Results = results,
-            Load = Summarise(scenario, run)
+            Load = summary
         };
+    }
+
+    static string ResultsRowOf(LoadSummary load, DateTimeOffset started, TestTarget target, List<CheckResult> results)
+    {
+        string F(double v) => v.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture);
+        var properties = load.Members.Where(m => !LoadLimitSet.Methods.Contains(m.Member)).ToList();
+        var pulse = load.Members.FirstOrDefault(m => m.Member == "PulseGuide");
+        var verdict = load.HarnessOverloaded ? "harness overloaded"
+            : results.Any(r => r.Outcome is Outcome.Fail or Outcome.Error) ? "fail"
+            : load.Limits.Count == 0 ? "not judged" : "pass";
+        return $"| {load.ScenarioId} | {target.Display} | {started:yyyy-MM-dd} | {F(load.Seconds / 60)} | {load.Clients} | "
+            + $"{(properties.Count > 0 ? F(properties.Max(m => m.ServiceP99)) : "–")} | {(pulse is null ? "–" : F(pulse.ServiceP99))} | "
+            + $"{load.Members.Sum(m => m.Errors - m.Hung):N0} | {load.Members.Sum(m => m.Hung):N0} | {verdict} |";
     }
 
     /// <summary>The Load sections of a report's Markdown.</summary>
@@ -133,6 +185,24 @@ public static class LoadReportBuilder
         sb.AppendLine("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
         foreach (var m in load.Members)
             sb.AppendLine($"| {m.Member} | {m.Calls:N0} | {m.Errors:N0} | {m.Hung:N0} | {F(m.ServiceP50)} | {F(m.ServiceP95)} | {F(m.ServiceP99)} | {F(m.ServiceMax)} | {F(m.DelayP50)} | {F(m.DelayP95)} | {F(m.DelayP99)} | {F(m.DelayMax)} |");
+        if (load.Limits.Count > 0)
+        {
+            sb.AppendLine().AppendLine($"### Limits ({load.LimitsFile})").AppendLine();
+            sb.AppendLine("| Limit | Measured | Limit | Result |").AppendLine("|---|---:|---:|---|");
+            foreach (var l in load.Limits)
+                sb.AppendLine($"| {l.Title} | {l.Measured ?? "–"} | {l.Limit} | {l.Status}{(l.Why is null ? "" : " (" + l.Why + ")")} |");
+        }
+        if (load.ResultsRow is not null)
+            sb.AppendLine().AppendLine("Results row for the performance test plan:").AppendLine().AppendLine(ResultsHeader).AppendLine("|---|---|---|---:|---:|---:|---:|---:|---:|---|").AppendLine(load.ResultsRow);
+        if (load.Comparison is { } cmp)
+        {
+            sb.AppendLine().AppendLine($"### Compared with {cmp.BaselineReference} ({cmp.BaselineStarted:yyyy-MM-dd HH:mm})").AppendLine();
+            foreach (var n in cmp.Notes) sb.AppendLine($"> {n}").AppendLine();
+            sb.AppendLine("| Member | Figure | Before | Now | Change |").AppendLine("|---|---|---:|---:|---|");
+            foreach (var r in cmp.Rows)
+                sb.AppendLine($"| {r.Member} | {r.Figure} | {F(r.Before)} | {F(r.After)} | {(r.Change is { } c ? $"{c:+0%;-0%;0%} {r.Verdict}" : r.Verdict)} |");
+            foreach (var c in cmp.LimitChanges) sb.AppendLine().AppendLine($"- Limit changed: {c}");
+        }
         sb.AppendLine().AppendLine("Delay is how late a call began against when it was due (the client beginning late plus any wait behind its own earlier call).");
         if (load.Pulses.Count > 0)
         {

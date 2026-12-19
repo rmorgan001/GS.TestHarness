@@ -58,6 +58,10 @@ internal static class LoadRun
         var length = args.Minutes is { } m ? TimeSpan.FromMinutes(m) : scenario.Length;
         var slots = server == Codebase.GSMounts ? args.Slots ?? [.. scenario.Slots] : [];
 
+        // The limits and the run to compare with, before anything connects: a bad file or reference is refused, not found out after a long run.
+        var (limits, baseline, setupProblem) = await PrepareAsync(args, scenario, target, store);
+        if (setupProblem is not null) return new LoadOutcome { Failure = setupProblem, BadOptions = true };
+
         // One short connection first: who the device says it is, and the pre-motion gate, before any load client exists.
         DeviceIdentity identity;
         ITimedTelescopeSession? probe = null;
@@ -113,7 +117,7 @@ internal static class LoadRun
             return new LoadOutcome { Failure = $"The Load test couldn't run: {AscomError.Describe(ex)}" };
         }
 
-        var report = LoadReportBuilder.Build(id, target, options, identity, started, scenario, result);
+        var report = LoadReportBuilder.Build(id, target, options, identity, started, scenario, result, limits, baseline);
         try
         {
             await store.SaveAsync(report);
@@ -126,18 +130,55 @@ internal static class LoadRun
     }
 
     /// <summary>
+    /// The limits file (<c>--limits</c>, else <c>limits.json</c> from the Load files) and the run to compare with (<c>--compare</c>, else the
+    /// latest finished run of the same scenario on this PC and device). A problem is the options' fault.
+    /// </summary>
+    internal static async Task<(LoadLimitSet? Limits, RunReport? Baseline, string? Problem)> PrepareAsync(LoadArgs args, LoadScenario scenario, TestTarget target, ReportStore store)
+    {
+        LoadLimitSet? limits = null;
+        string? path = null, origin = "built-in";
+        if (args.LimitsFile is { } given) (path, origin) = (given, "your file");
+        else if (LoadFiles.For(store).Find("limits.json") is { } found) (path, origin) = (found.Path, found.OriginText);
+        if (path is not null)
+        {
+            string text;
+            try { text = await File.ReadAllTextAsync(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return (null, null, $"the limits file {path} couldn't be read: {ex.Message}");
+            }
+            var (set, problems) = LoadLimitSet.Parse(text, Path.GetFileName(path), origin);
+            if (set is null) return (null, null, string.Join(" ", problems));
+            limits = set;
+        }
+
+        RunReport? baseline = null;
+        if (args.Compare is { } reference)
+        {
+            baseline = await store.LoadAsync(reference);
+            if (baseline?.Load is null) return (null, null, $"--compare {reference}: there's no saved Load report with that ID or reference.");
+        }
+        else
+        {
+            baseline = (await store.ListAsync()).Where(r => r.Load is { } l && l.ScenarioId == scenario.Id && !r.Cancelled
+                    && string.Equals(l.Machine, Environment.MachineName, StringComparison.OrdinalIgnoreCase) && TestTarget.SameDevice(r.Target, target))
+                .OrderByDescending(r => r.Started).FirstOrDefault();
+        }
+        return (limits, baseline, null);
+    }
+
+    /// <summary>
     /// <c>--run Load</c>: runs the scenario and says how it went. Exit code: 0 nothing wrong, 1 the harness was overloaded or calls
     /// failed or hung, 2 the options can't be used, 3 stopped.
     /// </summary>
     public static async Task<int> RunAsync(TestTarget target, Codebase server, RunOptions options, LoadArgs args, LoadScenario scenario,
         ReportStore store, string? markdownPath, GateDecision gatePolicy)
     {
-        foreach (var (name, value) in new[] { ("--compare", args.Compare), ("--limits", args.LimitsFile), ("--follow", args.Follow) })
-            if (value is not null)
-            {
-                Console.Error.WriteLine($"--run Load: {name} isn't available yet (the Load test's limits, comparison and follow-up tiers come in later steps).");
-                return 2;
-            }
+        if (args.Follow is not null)
+        {
+            Console.Error.WriteLine("--run Load: --follow isn't available yet (the follow-up tiers come in a later step).");
+            return 2;
+        }
         if (args.CpuPercent > 0 || args.Disk || args.Emulators.Count > 0)
         {
             Console.Error.WriteLine("--run Load: --cpu, --disk and --emulator aren't available yet (the load generators and the mount emulator come in later steps).");
@@ -187,6 +228,10 @@ internal static class LoadRun
                 Console.WriteLine($"  {member.Member,-26} {member.Calls,8:N0} calls, service p99 {member.Service.Percentile(99):0.0#} ms (max {member.Service.MaxMs:0.0#}), errors {member.Errors:N0}");
             foreach (var n in result.Notes) Console.WriteLine($"  note: {n}");
             if (result.HarnessOverloaded) Console.Error.WriteLine($"Harness overloaded: {result.OverloadReason}");
+            foreach (var limit in result.Members.Count > 0 ? report.Load!.Limits : [])
+                Console.WriteLine($"  limit {limit.Title}: {limit.Measured ?? "not measured"} ({limit.Limit}) {limit.Status}");
+            if (report.Load!.Comparison is { } cmp)
+                Console.WriteLine($"  compared with {cmp.BaselineReference}: " + (cmp.Rows.Count(r => r.Verdict is "slower" or "worse") is var slower and > 0 ? $"{slower} figure(s) slower" : "nothing slower") + ".");
             Console.WriteLine($"{report.Label}: {report.Count(Outcome.Fail)} failed, {report.Count(Outcome.Error)} errors, {report.Count(Outcome.Pass)} passed.");
             if (outcome.SaveError is { } saveError)
             {

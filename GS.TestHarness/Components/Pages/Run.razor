@@ -788,7 +788,7 @@ else
     private async Task LoadScenariosAsync()
     {
         _loadFiles = LoadFiles.For(Store);
-        _scenarios = [.. _loadFiles.List()];
+        _scenarios = [.. _loadFiles.List().Where(f => !f.Name.StartsWith("limits", StringComparison.OrdinalIgnoreCase))];
         _scenario = _scenarios.Any(f => f.Name == State.LoadScenario) ? State.LoadScenario : _scenarios.FirstOrDefault()?.Name;
         (_minutes, _clients, _slots) = (State.LoadMinutes, Math.Max(1, State.LoadClients), State.LoadSlots);
         await PickScenarioAsync();
