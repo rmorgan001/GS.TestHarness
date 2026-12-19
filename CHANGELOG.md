@@ -6,6 +6,8 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-19
+
 ### Fixed
 - **A Load run on more than one GS.Mounts slot failed before it started** with `IndexOutOfRangeException`: the control client chose slot -1. It now takes the first slot (1.4.0 and 1.5.0 had this).
 
