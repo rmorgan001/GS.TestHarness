@@ -1,0 +1,16 @@
+{
+  "id": "S15",
+  "name": "Unplug and recover (draft: check against the performance test plan)",
+  "minutes": 5,
+  "slots": [1],
+  "poll": { "server": "100ms" },
+  "clients": [
+    { "name": "imaging", "count": 1, "read": ["RightAscension", "Declination", "Slewing", "Tracking"], "hz": 4 }
+  ],
+  "events": [
+    { "at": "1m", "do": "prompt", "expect": "outage", "text": "Unplug the mount's USB lead now, then press Done." },
+    { "at": "2m", "do": "prompt", "expect": "recovery", "text": "Plug the mount's USB lead back in now, then press Done." }
+  ],
+  "load": { "cpu": 0, "disk": false },
+  "needs": { "motion": false, "mount": "real" }
+}

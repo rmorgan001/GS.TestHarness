@@ -1,4 +1,4 @@
-/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+﻿/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published
@@ -42,8 +42,8 @@ public class LoadCliTests
     }
 
     [Theory]
-    [InlineData("--progid ASCOM.GS.Mounts.Telescope1", Codebase.GSMounts)]
-    [InlineData("--progid ascom.gs.mounts.Telescope3", Codebase.GSMounts)]
+    [InlineData("--progid ASCOM.GS.Mount1.Telescope", Codebase.GSMounts)]
+    [InlineData("--progid ascom.gs.mount3.Telescope", Codebase.GSMounts)]
     [InlineData("--progid ASCOM.GS.Sky.Telescope", Codebase.GSServer)]
     [InlineData("--host localhost --port 31416 --device 0", Codebase.GreenSwampAlpaca)]
     public void A_progid_is_a_COM_driver_and_a_host_is_an_Alpaca_server(string line, Codebase expected)
@@ -51,14 +51,14 @@ public class LoadCliTests
 
     [Theory]
     [InlineData("--scenario S5")]
-    [InlineData("--progid ASCOM.GS.Mounts.Telescope1 --host localhost")]
+    [InlineData("--progid ASCOM.GS.Mount1.Telescope --host localhost")]
     public void Both_or_neither_of_progid_and_host_is_refused(string line)
         => Assert.NotNull(Server(line).Problem);
 
     [Fact]
     public void The_options_are_read()
     {
-        var (args, problem) = Parse("--scenario s5 --minutes 30 --slots 1,2,2,3 --clients 2 --cpu 80 --disk --emulator COM11:COM12 --emulator COM13:COM14 --compare 1-RLT0004");
+        var (args, problem) = Parse("--scenario s5 --minutes 30 --slots 1,2,2,3 --clients 2 --cpu 80 --disk --defender --usb-topology hub1 --emulator COM11:COM12 --emulator COM13:COM14 --compare 1-RLT0004");
         Assert.Null(problem);
         Assert.Equal("S5", args!.ScenarioId);
         Assert.Equal(30, args.Minutes);
@@ -66,6 +66,8 @@ public class LoadCliTests
         Assert.Equal(2, args.Clients);
         Assert.Equal(80, args.CpuPercent);
         Assert.True(args.Disk);
+        Assert.True(args.Defender);
+        Assert.Equal("hub1", args.UsbTopology);
         Assert.Equal(["COM11:COM12", "COM13:COM14"], args.Emulators);
         Assert.Equal("1-RLT0004", args.Compare);
     }
@@ -133,7 +135,7 @@ public class LoadCliTests
     {
         Assert.Equal(TargetKind.Com, TestTarget.KindOf(Codebase.GSMounts));
         Assert.Equal("COM", Codebase.GSMounts.ServerType());
-        var target = new TestTarget { Codebase = Codebase.GSMounts, ProgId = "ASCOM.GS.Mounts.Telescope1" };
+        var target = new TestTarget { Codebase = Codebase.GSMounts, ProgId = "ASCOM.GS.Mount1.Telescope" };
         var round = JsonSerializer.Deserialize<TestTarget>(JsonSerializer.Serialize(target, ReportStore.Json), ReportStore.Json)!;
         Assert.Equal(Codebase.GSMounts, round.Codebase);
         // Older files and the two other servers read as before.
@@ -141,5 +143,18 @@ public class LoadCliTests
         Assert.Equal(Codebase.GreenSwampAlpaca, JsonSerializer.Deserialize<TestTarget>("""{"Codebase":"Alpaca"}""", ReportStore.Json)!.Codebase);
         Assert.Equal(TargetKind.Com, TestTarget.KindOf(Codebase.GSServer));
         Assert.Equal(TargetKind.Alpaca, TestTarget.KindOf(Codebase.GreenSwampAlpaca));
+    }
+
+    [Fact]
+    public void A_scenarios_own_needs_are_checked_against_motion_and_the_mount()
+    {
+        var moving = new LoadScenario { Id = "T", Needs = new LoadNeeds { Motion = true, Mount = "simulator" } };
+        Assert.Null(LoadCli.CheckScenario(moving, true, MountKind.Simulator));
+        Assert.Null(LoadCli.CheckScenario(moving, true, MountKind.Unknown));
+        Assert.Contains("--motion", LoadCli.CheckScenario(moving, false, MountKind.Simulator));
+        Assert.Contains("not a real mount", LoadCli.CheckScenario(moving, true, MountKind.RealMount));
+        var real = new LoadScenario { Id = "T", Needs = new LoadNeeds { Motion = false, Mount = "real" } };
+        Assert.Null(LoadCli.CheckScenario(real, false, MountKind.RealMount));
+        Assert.Contains("--mount real", LoadCli.CheckScenario(real, false, MountKind.Simulator));
     }
 }

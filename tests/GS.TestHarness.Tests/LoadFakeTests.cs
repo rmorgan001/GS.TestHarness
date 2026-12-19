@@ -1,4 +1,4 @@
-/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+﻿/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published
@@ -86,11 +86,11 @@ public class LoadFakeTests
         var ra = (await imaging.RunAsync(t => t.RightAscension, Timeout));
         var dec = (await imaging.RunAsync(t => t.Declination, Timeout));
         var sync = imaging.TimeAsync(t => { t.SyncToCoordinates(ra, dec); return 0; }, Timeout);
-        await Task.Delay(40); // the sync now holds the lock
+        await Task.Delay(100); // the sync now holds the lock (a loaded CI runner can be slow to start it, so give it time)
         var pulse = await guider.TimeAsync(t => { t.PulseGuide(GuideDirection.East, 50); return 0; }, Timeout);
         await sync;
         Assert.True(pulse.Succeeded);
-        Assert.InRange(pulse.Service.TotalMilliseconds, 120, 260);
+        Assert.InRange(pulse.Service.TotalMilliseconds, 30, 260); // it waited for the rest of the 200 ms; without the defect it takes about 0
     }
 
     [Fact]

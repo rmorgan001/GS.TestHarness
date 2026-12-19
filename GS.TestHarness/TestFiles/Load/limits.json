@@ -1,0 +1,17 @@
+{
+  // The Load test's limits. A figure with no data is shown as "not measured", never as a pass.
+  // Source "client" is measured from the harness's own timings; the others from the server's own figures (the gs.* actions) named by "figure". A figure the harness can't read yet is "not measured".
+  "limits": [
+    { "id": "property-get", "title": "Property get, client on the same PC", "source": "client", "measure": "service", "members": ["properties"], "percentile": 99, "max": 10, "samePc": true },
+    { "id": "pulseguide-call", "title": "PulseGuide call, client on the same PC", "source": "client", "measure": "service", "members": ["PulseGuide"], "percentile": 99, "max": 15, "samePc": true },
+    { "id": "health", "figure": "health", "percentile": 0, "title": "Health checks: amber for no more than 1% of the run, none red", "source": "health", "max": 1, "unit": "%" },
+    { "id": "pulse-dispatch-p99", "figure": "pulseDispatchP99", "title": "Pulse dispatch inside the server", "source": "server", "percentile": 99, "max": 5 },
+    { "id": "pulse-dispatch-max", "figure": "pulseDispatchMax", "title": "Pulse dispatch inside the server, worst", "source": "server", "percentile": 100, "max": 20 },
+    { "id": "pulse-accuracy-p95", "figure": "pulseAccuracyP95", "title": "Pulse length accuracy (from the emulator or the server's pulse figures)", "source": "emulator", "percentile": 95, "max": 2 },
+    { "id": "pulse-accuracy-max", "figure": "pulseAccuracyMax", "title": "Pulse length accuracy, worst", "source": "emulator", "percentile": 100, "max": 10 },
+    { "id": "abortslew-stops", "title": "AbortSlew to Slewing false, beyond the mount's stop time", "source": "mount", "percentile": 100, "max": 100 },
+    { "id": "process-cpu", "figure": "processCpu", "percentile": 0, "title": "Server process CPU, average, of the PC", "source": "process", "max": 25, "unit": "%" },
+    { "id": "working-set-growth", "figure": "workingSetGrowth", "percentile": 0, "title": "Working set growth after the first hour", "source": "process", "max": 10, "unit": "%", "scenarios": ["S8"] },
+    { "id": "cold-start", "percentile": 0, "title": "Cold start to the first good answer", "source": "server", "max": 15, "unit": "s", "scenarios": ["S9"] }
+  ]
+}
