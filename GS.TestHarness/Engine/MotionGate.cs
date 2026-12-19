@@ -57,8 +57,11 @@ public static class MotionGate
     /// The warnings for the run so far and the mount now; empty when there is nothing to ask. <paramref name="unattended"/>
     /// (the command line, which has no start dialog to put the mount at home): a mount that is parked or away from home
     /// is left to the start-position finding, not a warning that stops the run.
+    /// <paramref name="requireReads"/> is for a run with no findings of its own to fall back on (the Load test, which asks before any
+    /// group has run): a mount state that can't be read is then a warning, not silence. The conformance runs leave it off, as a read
+    /// that failed is already a finding there.
     /// </summary>
-    public static async Task<IReadOnlyList<string>> EvaluateAsync(CheckContext ctx, bool unattended = false)
+    public static async Task<IReadOnlyList<string>> EvaluateAsync(CheckContext ctx, bool unattended = false, bool requireReads = false)
     {
         var warnings = new List<string>();
 
@@ -72,9 +75,19 @@ public static class MotionGate
         }
 
         // The mount now.
-        if ((await ctx.TryAsync(t => t.Slewing)).Value)
+        var slewing = await ctx.TryAsync(t => t.Slewing);
+        if (slewing.Value)
             warnings.Add("The mount is already slewing.");
-        var parked = (await ctx.TryAsync(t => t.AtPark)).Value;
+        var parkedRead = await ctx.TryAsync(t => t.AtPark);
+        var parked = parkedRead.Value;
+        if (requireReads)
+        {
+            var unread = new List<string>();
+            if (!slewing.Ok) unread.Add("Slewing");
+            if (!parkedRead.Ok) unread.Add("AtPark");
+            if (unread.Count > 0)
+                warnings.Add($"The harness couldn't read {string.Join(" and ", unread)}, so it can't tell whether the mount is safe to move.");
+        }
         if (unattended) return warnings;
         if (parked)
             warnings.Add("The mount is parked: the motion checks will unpark it first.");

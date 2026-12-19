@@ -1,0 +1,233 @@
+﻿@* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published
+    by the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *@
+
+@* What a Load run measured, member by member: service time (inside the call) and delay (how late each call began). *@
+
+@if (Summary.Pc is { } pc)
+{
+    <p class="small pc-info">
+        <b>PC</b> @pc.Machine@(pc.Cpu is null ? "" : $" · {pc.Cpu}, {pc.LogicalCores} logical cores")@(pc.RamMb is { } ram ? $" · {ram / 1024.0:0.#} GB RAM" : "")@(pc.SystemDisk is null ? "" : $" · {pc.SystemDisk} system drive")
+        @(pc.Windows is null ? "" : $"· {pc.Windows}")@(pc.PowerPlan is null ? "" : $" · power plan {pc.PowerPlan}")@(pc.PowerSource is null ? "" : $" · {pc.PowerSource}")@(pc.HarnessVersion is null ? "" : $" · harness {pc.HarnessVersion}")
+        @if (pc.UsbTopology is not null) { <br /><b>USB topology</b> @pc.UsbTopology }
+    </p>
+}
+<h2>Load: @Summary.ScenarioId <span class="muted">@Summary.ScenarioName</span></h2>
+<p class="muted small">@Summary.Clients connections, @Summary.Actions.ToString("N0") timed actions over @F(Summary.Seconds) s.
+    Times are in milliseconds, measured by the client from inside the call. Delay is how late a call began against when it was due.</p>
+@if (Summary.HarnessOverloaded)
+{
+    <p class="conformu-error"><b>Harness overloaded.</b> @Summary.OverloadReason</p>
+}
+@if (Summary.Limits.Count > 0)
+{
+    <h3>Limits <small class="muted">@Summary.LimitsFile</small></h3>
+    <table class="results">
+        <thead><tr><th>Limit</th><th class="num">Measured</th><th class="num">Limit</th><th>Result</th></tr></thead>
+        <tbody>
+            @foreach (var l in Summary.Limits)
+            {
+                <tr>
+                    <td>@l.Title</td>
+                    <td class="num">@(l.Measured ?? "–")</td>
+                    <td class="num">@l.Limit</td>
+                    <td><span class="badge @(l.Status == LoadLimitRow.Pass ? "pass" : l.Status == LoadLimitRow.Fail ? "fail" : "skipped")">@l.Status</span>
+                        @if (l.Why is not null) { <span class="muted small"> @l.Why</span> }</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+<h3>Members</h3>
+<table class="results">
+    <thead>
+        <tr><th>Member</th><th class="num">Calls</th><th class="num">Errors</th><th class="num">Hung</th>
+            <th class="num">Service p50</th><th class="num">p95</th><th class="num">p99</th><th class="num">max</th>
+            <th class="num">Delay p50</th><th class="num">p95</th><th class="num">p99</th><th class="num">max</th></tr>
+    </thead>
+    <tbody>
+        @foreach (var m in Summary.Members)
+        {
+            <tr>
+                <td class="mono">@m.Member</td>
+                <td class="num">@m.Calls.ToString("N0")</td>
+                <td class="num"><span class="count @(m.Errors > 0 ? "fail" : null)">@m.Errors.ToString("N0")</span></td>
+                <td class="num"><span class="count @(m.Hung > 0 ? "fail" : null)">@m.Hung.ToString("N0")</span></td>
+                <td class="num">@F(m.ServiceP50)</td><td class="num">@F(m.ServiceP95)</td><td class="num">@F(m.ServiceP99)</td><td class="num">@F(m.ServiceMax)</td>
+                <td class="num">@F(m.DelayP50)</td><td class="num">@F(m.DelayP95)</td><td class="num">@F(m.DelayP99)</td><td class="num">@F(m.DelayMax)</td>
+            </tr>
+        }
+    </tbody>
+</table>
+@if (Summary.Pulses.Count > 0)
+{
+    <p class="muted small">Pulse lengths as the client saw them (IsPulseGuiding polled every 10 ms, so for information only); error is from the length asked for.</p>
+    <table class="results">
+        <thead><tr><th>Axis</th><th class="num">Pulses</th><th class="num">Error p95</th><th class="num">Error max</th></tr></thead>
+        <tbody>
+            @foreach (var p in Summary.Pulses)
+            {
+                <tr><td class="mono">@p.Axis</td><td class="num">@p.Pulses.ToString("N0")</td><td class="num">@F(p.ErrorP95)</td><td class="num">@F(p.ErrorMax)</td></tr>
+            }
+        </tbody>
+    </table>
+}
+@if (Summary.MissedTicks.Count > 0)
+{
+    <p class="muted small">Scheduled calls given up on after a client fell behind: @string.Join(", ", Summary.MissedTicks.Select(k => $"{k.Key} {k.Value:N0}")).</p>
+}
+<p class="muted small">The harness's own lateness: p99 @F(Summary.HarnessLateP99) ms, worst @F(Summary.HarnessLateMax) ms.</p>
+@if (Summary.Comparison is { } cmp)
+{
+    <h3>Compared with <a href="reports/@cmp.BaselineId">@cmp.BaselineReference</a> <small class="muted">@cmp.BaselineStarted.ToString("yyyy-MM-dd HH:mm")</small></h3>
+    @foreach (var n in cmp.Notes) { <p class="muted small">@n</p> }
+    <table class="results">
+        <thead><tr><th>Member</th><th>Figure</th><th class="num">Before</th><th class="num">Now</th><th>Change</th></tr></thead>
+        <tbody>
+            @foreach (var r in cmp.Rows)
+            {
+                <tr>
+                    <td class="mono">@r.Member</td><td>@r.Figure</td><td class="num">@F(r.Before)</td><td class="num">@F(r.After)</td>
+                    <td><span class="@(r.Verdict is "slower" or "worse" ? "conformu-error" : null)">@(r.Change is { } c ? c.ToString("+0%;-0%;0%", System.Globalization.CultureInfo.InvariantCulture) + " " : "")@r.Verdict</span></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @foreach (var c in cmp.LimitChanges) { <p class="small">Limit changed: @c</p> }
+}
+@if (Summary.ResultsRow is not null)
+{
+    <h3>Results row <small class="muted">for the performance test plan</small></h3>
+    <pre class="mono small">@LoadReportBuilder.ResultsHeader
+@Summary.ResultsRow</pre>
+}
+@if (Summary.Host is { } host)
+{
+    <h3>The harness and the PC</h3>
+    <p class="small">Load generators: @(Summary.Generators.Count == 0 ? "none" : string.Join(", ", Summary.Generators)).
+        CPU, as a share of the whole PC sampled every second (@host.Samples.ToString("N0") samples): the harness averaged @F(host.HarnessCpuAvg)% (p95 @F(host.HarnessCpuP95)%, max @F(host.HarnessCpuMax)%);
+        the PC averaged @F(host.PcCpuAvg)% (p95 @F(host.PcCpuP95)%, max @F(host.PcCpuMax)%)@(host.ServerCpuAvg is { } sc ? $"; the server ({host.ServerProcess}) averaged {F(sc)}%" : "").</p>
+    @foreach (var n in host.Notes) { <p class="muted small">@n</p> }
+}
+@if (Summary.Prompts.Count > 0)
+{
+    <h3>Prompts</h3>
+    <table class="results">
+        <thead><tr><th>Shown</th><th>Done</th><th>Step</th></tr></thead>
+        <tbody>
+        @foreach (var p in Summary.Prompts)
+        {
+            <tr><td>@F(p.ShownSeconds) s</td><td>@(p.DoneSeconds is { } d ? F(d) + " s" : "missed")</td><td>@p.Text@(p.Expect is null ? "" : " (" + p.Expect + ")")</td></tr>
+        }
+        </tbody>
+    </table>
+    @foreach (var o in Summary.Outages.OrderBy(o => o.StartSeconds).Take(20)) { <p class="muted small">@o.Client's calls failed from @F(o.StartSeconds) s @(o.EndSeconds is { } e ? "until " + F(e) + " s" : "and never recovered").</p> }
+}
+@if (Summary.Emulator is { } emu)
+{
+    <h3>Mount emulator <small class="muted">@string.Join(", ", emu.Links)</small></h3>
+    <p class="small">It answered @emu.Commands.ToString("N0") commands and saw @emu.Pulses.ToString("N0") pulses (@emu.Matched.ToString("N0") matched to a PulseGuide call@(emu.Unseen > 0 ? $", {emu.Unseen:N0} calls it never saw" : "")).
+        @if (emu.Matched > 0)
+        {
+            <text> Pulse length error at the mount: p95 @F(emu.LengthErrorP95) ms, max @F(emu.LengthErrorMax) ms. Start delay (call to command): p50 @F(emu.StartDelayP50) ms, p95 @F(emu.StartDelayP95) ms, p99 @F(emu.StartDelayP99) ms, max @F(emu.StartDelayMax) ms.</text>
+        }
+    </p>
+    @foreach (var f in emu.Faults) { <p class="muted small">Fault: @f</p> }
+    @foreach (var n in emu.Notes) { <p class="muted small">@n</p> }
+}
+@if (Summary.Server is { } server)
+{
+    <h3>Server figures <small class="muted">@server.Source</small></h3>
+    @foreach (var n in server.Notes) { <p class="muted small">@n</p> }
+    @if (server.Last?.Link is { } link)
+    {
+        <table class="results">
+            <thead><tr><th>Lane</th><th class="num">Queue wait avg</th><th class="num">max</th><th class="num">Round trip avg</th><th class="num">p95</th><th class="num">max</th>
+                <th class="num">Timeouts</th><th class="num">Resyncs</th><th class="num">Retries</th><th class="num">Late</th></tr></thead>
+            <tbody>
+                @foreach (var (name, lane) in new[] { ("Express", link.Express), ("Normal", link.Normal) })
+                {
+                    if (lane is null) continue;
+                    <tr><td>@name</td><td class="num">@F(lane.AverageQueueWaitMs)</td><td class="num">@F(lane.MaximumQueueWaitMs)</td>
+                        <td class="num">@F(lane.AverageRoundTripMs)</td><td class="num">@F(lane.Percentile95RoundTripMs)</td><td class="num">@F(lane.MaximumRoundTripMs)</td>
+                        <td class="num">@lane.Timeouts</td><td class="num">@lane.Resyncs</td><td class="num">@lane.Retries</td><td class="num">@lane.LateReplies</td></tr>
+                }
+            </tbody>
+        </table>
+        @if (link.PollTargetMs is not null) { <p class="muted small">Poll interval: target @F(link.PollTargetMs.Value) ms, achieved @(link.PollAchievedMs is { } pa ? F(pa) : "–") ms.</p> }
+    }
+    @if (server.Last?.Pulses is { } pulses)
+    {
+        <table class="results">
+            <thead><tr><th>Axis</th><th class="num">Pulses</th><th class="num">Refused</th><th>Lock wait p99 / max</th><th>Wake p99 / max</th><th>Dispatch p99 / max</th><th>Accuracy p95 / max</th></tr></thead>
+            <tbody>
+                @foreach (var (name, axis) in new[] { ("RA", pulses.Ra), ("Dec", pulses.Dec) })
+                {
+                    if (axis is null) continue;
+                    <tr><td>@name</td><td class="num">@axis.Count.ToString("N0")</td><td class="num">@axis.Refused.ToString("N0")</td>
+                        <td>@Two(axis.LockWait?.P99, axis.LockWait?.Max)</td><td>@Two(axis.Wake?.P99, axis.Wake?.Max)</td>
+                        <td>@Two(axis.Dispatch?.P99, axis.Dispatch?.Max)</td><td>@Two(axis.Accuracy?.P95, axis.Accuracy?.Max)</td></tr>
+                }
+            </tbody>
+        </table>
+    }
+    @if (server.Last?.Health is { Count: > 0 } health)
+    {
+        <table class="results">
+            <thead><tr><th>Health check</th><th>Status</th><th class="num">Value</th><th class="num">Amber at</th><th class="num">Red at</th><th class="num">Amber s</th><th class="num">Red s</th></tr></thead>
+            <tbody>
+                @foreach (var h in health)
+                {
+                    <tr><td class="mono">@h.Name</td><td>@h.Status</td><td class="num">@(h.Value is { } v ? F(v) + " " + h.Unit : "–")</td>
+                        <td class="num">@(h.Amber is { } am ? F(am) : "–")</td><td class="num">@(h.Red is { } rd ? F(rd) : "–")</td>
+                        <td class="num">@F(h.AmberSeconds)</td><td class="num">@F(h.RedSeconds)</td></tr>
+                }
+            </tbody>
+        </table>
+    }
+    @if (server.Last?.Process is { } proc)
+    {
+        <p class="small">Process: CPU @F(proc.CpuPercent)%, working set @F(proc.WorkingSetMb) MB, private @F(proc.PrivateMb) MB, GC pause max @F(proc.GcPauseMsMax) ms,
+            gen 2 collections @proc.Gen2Collections, thread pool queue max @proc.ThreadPoolQueueLength, @proc.Threads threads, @proc.Handles handles.</p>
+    }
+    @if (server.Points.Count > 2)
+    {
+        <p class="muted small">Read @server.Points.Count times over the run; working set @(server.Points[0].WorkingSetMb is { } w0 ? F(w0) : "–") MB at the start, @(server.Points[^1].WorkingSetMb is { } w1 ? F(w1) : "–") MB at the end.</p>
+    }
+}
+@if (Summary.ErrorKinds.Count > 0)
+{
+    <h3>Errors</h3>
+    <ul class="small">
+        @foreach (var k in Summary.ErrorKinds)
+        {
+            <li><span class="mono">@k.Member</span>: @k.Kind ×@k.Count: @k.FirstMessage</li>
+        }
+    </ul>
+}
+@if (Summary.Notes.Count > 0)
+{
+    <ul class="small muted">
+        @foreach (var n in Summary.Notes) { <li>@n</li> }
+    </ul>
+}
+
+@code {
+    [Parameter, EditorRequired] public LoadSummary Summary { get; set; } = null!;
+
+    private static string Two(double? a, double? b) => a is null && b is null ? "–" : $"{(a is { } x ? F(x) : "–")} / {(b is { } y ? F(y) : "–")}";
+
+    private static string F(double v) => v.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture);
+}

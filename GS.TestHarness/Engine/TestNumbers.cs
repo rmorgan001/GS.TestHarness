@@ -248,6 +248,13 @@ public static class TestNumbers
         (1211, "Clients.ReleaseWithoutDisconnect"),
         (1212, "Clients.ConnectedMeansAnswers"),
         (1213, "retired:Common.DeviceState.Epoch"), // removed: the epoch of DeviceState's RA/Dec is not checked
+        (1214, "Load.Run"),
+        (1215, "Load.HarnessOverloaded"),
+        (1216, "Load.Errors"),
+        (1217, "Load.Hung"),
+        (1218, "Load.Limit"),
+        (1219, "Load.Prompt"),
+        (1220, "Load.Recovery"),
         (2001, "Diagnose.Readings"),
         (2002, "Diagnose.PulseGuide.{axis}"),
         (2003, "Diagnose.{member}"),
@@ -270,12 +277,15 @@ public static class TestNumbers
         (2020, "Diagnose.Discovery"),
         (2021, "Diagnose.LostConnection"),
         (2022, "Diagnose.Hangs"),
+        (2023, "Load.Diagnose"),
         (3001, "Diagnose.{member}.Cause"),
         (3002, "Diagnose.{member}.Summary"),
         (3003, "ConformU.Diagnose.{member}.Cause"),
         (3004, "ConformU.Diagnose.{member}.Summary"),
         (3005, "Diagnose.SlewSettleTime.Cause"),
         (3006, "Diagnose.SlewSettleTime.Summary"),
+        (3007, "Load.Confirm"),
+        (3008, "Load.Summary"),
     ];
 
     private static readonly Dictionary<string, int> ByKey = All.Where(t => !t.Key.StartsWith(Retired))

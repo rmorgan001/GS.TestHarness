@@ -41,7 +41,10 @@ public enum Codebase
     GSServer,
 
     /// <summary>GreenSwampAlpaca: the Alpaca server.</summary>
-    GreenSwampAlpaca
+    GreenSwampAlpaca,
+
+    /// <summary>GS.Mounts: the ASCOM.GS.MountN.Telescope COM drivers (one per slot).</summary>
+    GSMounts
 }
 
 /// <summary>
@@ -51,34 +54,38 @@ public enum Codebase
 public static class CodebaseExtensions
 {
     /// <summary>"COM" or "Alpaca".</summary>
-    public static string ServerType(this Codebase codebase) => codebase == Codebase.GSServer ? "COM" : "Alpaca";
+    public static string ServerType(this Codebase codebase) => codebase == Codebase.GreenSwampAlpaca ? "Alpaca" : "COM";
 
     /// <summary>"COM driver" or "Alpaca server", for a sentence.</summary>
-    public static string ServerDescription(this Codebase codebase) => codebase == Codebase.GSServer ? "COM driver" : "Alpaca server";
+    public static string ServerDescription(this Codebase codebase) => codebase == Codebase.GreenSwampAlpaca ? "Alpaca server" : "COM driver";
 }
 
 /// <summary>
 /// Saves a codebase as how its server is reached ("COM" or "Alpaca"), so saved reports and the server list never carry the harness's own
-/// names for them. Reads those, and the names written before (GSServer, GreenSwampAlpaca), so older files still open.
+/// names for them. Reads those, and the names written before (GSServer, GreenSwampAlpaca), so older files still open. GS.Mounts is also
+/// a COM server but a different codebase, so it is saved as "GS.Mounts": "COM" alone would read back as GSServer.
 /// </summary>
 public sealed class CodebaseJsonConverter : JsonConverter<Codebase>
 {
+    private static string Name(Codebase value) => value == Codebase.GSMounts ? "GS.Mounts" : value.ServerType();
+
     private static Codebase Parse(string? text)
         => text?.Trim().ToUpperInvariant() switch
         {
             "COM" or "GSSERVER" => Codebase.GSServer,
             "ALPACA" or "GREENSWAMPALPACA" => Codebase.GreenSwampAlpaca,
+            "GS.MOUNTS" or "GSMOUNTS" => Codebase.GSMounts,
             var other => throw new JsonException($"Not a server type: {other}")
         };
 
     public override Codebase Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => Parse(reader.GetString());
 
-    public override void Write(Utf8JsonWriter writer, Codebase value, JsonSerializerOptions options) => writer.WriteStringValue(value.ServerType());
+    public override void Write(Utf8JsonWriter writer, Codebase value, JsonSerializerOptions options) => writer.WriteStringValue(Name(value));
 
     // As a dictionary key too (the saved source folders are a dictionary by codebase).
     public override Codebase ReadAsPropertyName(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => Parse(reader.GetString());
 
-    public override void WriteAsPropertyName(Utf8JsonWriter writer, Codebase value, JsonSerializerOptions options) => writer.WritePropertyName(value.ServerType());
+    public override void WriteAsPropertyName(Utf8JsonWriter writer, Codebase value, JsonSerializerOptions options) => writer.WritePropertyName(Name(value));
 }
 
 /// <summary>The mount to test: one of the servers, reached the one way that server is reached.</summary>
@@ -87,11 +94,11 @@ public sealed record TestTarget
     /// <summary>Which server: it decides the transport (<see cref="Kind"/>) and where findings point in the source.</summary>
     public Codebase Codebase { get; init; } = Codebase.GreenSwampAlpaca;
 
-    /// <summary>COM for GSServer, Alpaca for GreenSwampAlpaca.</summary>
+    /// <summary>COM for GSServer and GS.Mounts, Alpaca for GreenSwampAlpaca.</summary>
     [JsonIgnore]
     public TargetKind Kind => KindOf(Codebase);
 
-    public static TargetKind KindOf(Codebase server) => server == Codebase.GSServer ? TargetKind.Com : TargetKind.Alpaca;
+    public static TargetKind KindOf(Codebase server) => server == Codebase.GreenSwampAlpaca ? TargetKind.Alpaca : TargetKind.Com;
 
     /// <summary>Whether two targets are the same device: same server, and same address and device number (or ProgID).</summary>
     public static bool SameDevice(TestTarget a, TestTarget b) => a.DeviceKey == b.DeviceKey;
@@ -360,6 +367,20 @@ public sealed record DeviceIdentity
     public string? UniqueId { get; init; }
 }
 
+/// <summary>The tests the harness runs; each has its own tab, reports and reference prefix.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<TestKind>))]
+public enum TestKind
+{
+    /// <summary>The ASCOM Conformance Check (RAC).</summary>
+    Conformance,
+
+    /// <summary>The ConformU Debug Log Test (RCU).</summary>
+    ConformU,
+
+    /// <summary>The Load test (RLT).</summary>
+    Load
+}
+
 /// <summary>A whole run: the target, what the device said it was, the options and every finding.</summary>
 public sealed record RunReport
 {
@@ -377,7 +398,17 @@ public sealed record RunReport
     /// "2-RAC0013" or "3-RAC0014" for a deeper tier's. The number is shared by every tier: no two reports have it.
     /// </summary>
     [JsonIgnore]
-    public string Reference => Number > 0 ? ReferenceOf(Number, ConformULog is not null, Options.Tier) : Id;
+    public string Reference => Number > 0 ? ReferenceOf(Number, Kind, Options.Tier) : Id;
+
+    /// <summary>
+    /// Which test made the run. Saved only for a test that can't be told from the report's contents (a Load test); null in
+    /// every other report, so the kind of a report saved before there were three tests is worked out from <see cref="ConformULog"/>.
+    /// </summary>
+    public TestKind? Test { get; init; }
+
+    /// <summary>Which test made the run: the saved <see cref="Test"/>, else a ConformU run if it followed up a log, else a conformance check.</summary>
+    [JsonIgnore]
+    public TestKind Kind => Test ?? (ConformULog is not null ? TestKind.ConformU : TestKind.Conformance);
 
     /// <summary>The prefix of an ASCOM Conformance Check run's reference.</summary>
     public const string ConformancePrefix = "RAC";
@@ -385,8 +416,19 @@ public sealed record RunReport
     /// <summary>The prefix of a ConformU Debug Log Test run's reference (one that followed up a ConformU log).</summary>
     public const string ConformUPrefix = "RCU";
 
+    /// <summary>The prefix of a Load test run's reference.</summary>
+    public const string LoadPrefix = "RLT";
+
+    /// <summary>The prefix of a test's references.</summary>
+    public static string PrefixOf(TestKind kind) => kind switch
+    {
+        TestKind.ConformU => ConformUPrefix,
+        TestKind.Load => LoadPrefix,
+        _ => ConformancePrefix
+    };
+
     /// <summary>A reference: <paramref name="tier"/>, a dash, the test's prefix and the number ("2-RAC0013").</summary>
-    public static string ReferenceOf(int number, bool conformU, int tier) => $"{tier}-{(conformU ? ConformUPrefix : ConformancePrefix)}{number:0000}";
+    public static string ReferenceOf(int number, TestKind kind, int tier) => $"{tier}-{PrefixOf(kind)}{number:0000}";
 
     /// <summary>For a tier 2 or 3 run, the number of the run it follows up (<see cref="RunOptions.FollowsUp"/>), for its reference.</summary>
     public int? FollowsUpNumber { get; set; }
@@ -396,7 +438,7 @@ public sealed record RunReport
     /// ConformU run's deeper tiers follow up its log too.
     /// </summary>
     [JsonIgnore]
-    public string? FollowsUpReference => Options.FollowsUp is { } up ? FollowsUpNumber is > 0 and var n ? ReferenceOf(n, ConformULog is not null, Options.Tier - 1) : up : null;
+    public string? FollowsUpReference => Options.FollowsUp is { } up ? FollowsUpNumber is > 0 and var n ? ReferenceOf(n, Kind, Options.Tier - 1) : up : null;
     public required TestTarget Target { get; init; }
     public required RunOptions Options { get; init; }
     public DeviceIdentity Identity { get; set; } = new();
@@ -412,6 +454,9 @@ public sealed record RunReport
     public string? ConformULog { get; init; }
 
     public List<CheckResult> Results { get; init; } = [];
+
+    /// <summary>What a Load test run measured (percentiles per member, errors, notes); null for every other test.</summary>
+    public LoadSummary? Load { get; init; }
 
     /// <summary>The most the failed tests' weights could add up to before a chained run stopped a tier (<see cref="TestWeights.Limit"/> at the time); null in an older report.</summary>
     public int? WeightLimit { get; init; }

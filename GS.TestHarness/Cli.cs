@@ -27,6 +27,7 @@ namespace GS.TestHarness;
 ///                [--mount simulator|real]
 ///                [--source C:\src\GSServer | https://github.com/owner/repo] [--conformu ConformU-debug-log.txt] [--follow 1-RAC0012 | 1-RCU0012] [--md report.md]
 /// GS.TestHarness --run COM [--progid ASCOM.GS.Sky.Telescope] [--motion] ...
+/// GS.TestHarness --run Load (--progid ASCOM.GS.Mount1.Telescope | --host localhost --port 31416 --device 0) --scenario S5 [--minutes n] [--slots 1,2] [--dry-run] ...
 /// </code>
 /// The report is saved like a run from the web page. Exit code: 0 no failures, 1 failures or errors, 2 bad arguments.
 /// </summary>
@@ -44,16 +45,30 @@ public static class Cli
         bool Flag(string name) => args.Contains(name, StringComparer.OrdinalIgnoreCase);
 
         // The kind of server decides the transport: COM (also GSServer) or Alpaca (also GreenSwampAlpaca).
-        Codebase? kind = Value("--run")?.ToLowerInvariant() switch
+        // --run Load is not a transport: the server is the --progid (a COM driver) or the --host (an Alpaca server).
+        var isLoad = string.Equals(Value("--run"), "load", StringComparison.OrdinalIgnoreCase);
+        Codebase? kind;
+        if (isLoad)
         {
-            "com" => Codebase.GSServer,
-            "alpaca" => Codebase.GreenSwampAlpaca,
-            var v when Enum.TryParse<Codebase>(v, true, out var named) => named,
-            _ => null
-        };
+            var (loadServer, serverProblem) = LoadCli.ServerOf(Value);
+            if (serverProblem is not null)
+            {
+                Console.Error.WriteLine($"--run Load: {serverProblem}");
+                return 2;
+            }
+            kind = loadServer;
+        }
+        else
+            kind = Value("--run")?.ToLowerInvariant() switch
+            {
+                "com" => Codebase.GSServer,
+                "alpaca" => Codebase.GreenSwampAlpaca,
+                var v when Enum.TryParse<Codebase>(v, true, out var named) => named,
+                _ => null
+            };
         if (kind is not { } server)
         {
-            Console.Error.WriteLine("--run must be followed by COM (a COM driver) or Alpaca (an Alpaca Server).");
+            Console.Error.WriteLine("--run must be followed by COM (a COM driver), Alpaca (an Alpaca Server) or Load (the Load test).");
             return 2;
         }
 
@@ -114,6 +129,43 @@ public static class Cli
                 _ => Hemisphere.Unknown
             }
         };
+
+        // --gate stop|skip|proceed: what to do when something looks unsafe before the mount moves (nobody can be asked here).
+        // Stop is the default.
+        var gatePolicy = Value("--gate")?.ToLowerInvariant() switch
+        {
+            "proceed" => GateDecision.Proceed,
+            "skip" => GateDecision.Skip,
+            _ => GateDecision.Stop
+        };
+
+        // --run Load: the Load test's own options, checked against the server and the mount.
+        if (isLoad)
+        {
+            var (loadArgs, loadProblem) = LoadCli.Parse(Value, Flag, args);
+            loadProblem ??= loadArgs is null ? null : LoadCli.Check(loadArgs, server, options.Mount);
+            if (loadArgs is null || loadProblem is not null)
+            {
+                Console.Error.WriteLine($"--run Load: {loadProblem}");
+                return 2;
+            }
+            // A follow-up chooses its own scenarios from the run it follows up.
+            var (scenario, scenarioProblems) = loadArgs.Follow is not null
+                ? (new LoadScenario { Id = "follow-up", Name = "Follow-up" }, (IReadOnlyList<string>)[])
+                : await ResolveScenarioAsync(loadArgs, LoadFiles.For(store));
+            if (scenario is null)
+            {
+                foreach (var p in scenarioProblems) Console.Error.WriteLine($"--run Load: {p}");
+                return 2;
+            }
+            if (loadArgs.Follow is null && LoadCli.CheckScenario(scenario, options.AllowMotion, options.Mount) is { } mismatch)
+            {
+                Console.Error.WriteLine($"--run Load: {mismatch}");
+                return 2;
+            }
+            if (Flag("--dry-run") && loadArgs.Follow is null) return LoadDryRun(target, server, options, loadArgs, scenario);
+            return await LoadRun.RunAsync(target, server, options, loadArgs, scenario, store, Value("--md"), gatePolicy, locator);
+        }
 
         // --conformu <log>: follow up a ConformU debug log (as the ConformU Debug Log Test): only its problem members,
         // with the ConformU verdicts and diagnoses.
@@ -176,17 +228,47 @@ public static class Cli
 
         // --gate stop|skip|proceed: what to do when something looks unsafe before the mount moves (nobody can be asked here).
         // Stop is the default.
-        var gatePolicy = Value("--gate")?.ToLowerInvariant() switch
-        {
-            "proceed" => GateDecision.Proceed,
-            "skip" => GateDecision.Skip,
-            _ => GateDecision.Stop
-        };
 
         // --dry-run: say what the run would do and stop, without connecting to the mount or moving anything.
         if (Flag("--dry-run")) return DryRun(target, options, conformU is not null, gatePolicy);
 
         return await RunOneAsync(target, options, locator, store, Value("--md"), gatePolicy, conformU, followsUp);
+    }
+
+    /// <summary>--run Load --dry-run: what was understood from the command line. Nothing is connected or moved.</summary>
+    private static int LoadDryRun(TestTarget target, Codebase server, RunOptions options, LoadArgs load, LoadScenario scenario)
+    {
+        Console.WriteLine($"Dry run of the Load test for {target.Display}: nothing is connected and the mount is not moved.");
+        Console.WriteLine($"Server: {server.ServerDescription()}{(server == Codebase.GSMounts ? " (GS.Mounts)" : "")}.");
+        Console.WriteLine($"Scenario: {scenario.Id}, {scenario.Name}{(load.IsBuiltIn ? "" : " (file)")}" +
+                          $"{(load.Minutes is { } m ? $", {m} minutes" : $", {scenario.Minutes:0.##} minutes")}" +
+                          $"{(load.Clients is { } c ? $", client counts x{c}" : "")}.");
+        foreach (var client in scenario.Clients)
+        {
+            var count = Math.Max(1, client.Count * (load.Clients ?? 1));
+            var does = new List<string>();
+            if (client.Read.Length > 0) does.Add($"reads {string.Join(", ", client.Read)} at {client.Hz:0.##} Hz");
+            if (client.Pulse is { } pulse) does.Add($"pulses {pulse.Axes} every {pulse.Every}, {pulse.Ms[0]}-{pulse.Ms[1]} ms");
+            if (client.Slew is { } slew) does.Add($"slews every {slew.Every}");
+            Console.WriteLine($"  {count} x {client.Name}: {string.Join("; ", does)}.");
+        }
+        foreach (var e in scenario.Events)
+            Console.WriteLine($"  at {e.At}: {e.Do}{(e.Do == "prompt" ? $" \"{e.Text}\"" : $" {e.Client}")}.");
+        if (load.Slots is { } slots)
+            Console.WriteLine("Slots: " + string.Join(", ", slots.Select(n => $"ASCOM.GS.Mount{n}.Telescope")) + ".");
+        Console.WriteLine($"Load generators: CPU {Math.Max(load.CpuPercent, scenario.Load.Cpu)}%, disk {(load.Disk || scenario.Load.Disk ? "on" : "off")}, Defender scan {(load.Defender || scenario.Load.Defender ? "on" : "off")}; " +
+                          (load.Emulators.Count > 0 ? $"mount emulator on {string.Join(", ", load.Emulators)}." : "no mount emulator."));
+        Console.WriteLine($"Motion {(options.AllowMotion ? "on" : "off")}, mount {options.Mount.ToString().ToLowerInvariant()}.");
+        return 0;
+    }
+
+    /// <summary>The scenario the command line names: a built-in one (the file shipped, or the user's own copy of it) or a file path.</summary>
+    private static async Task<(LoadScenario? Scenario, IReadOnlyList<string> Problems)> ResolveScenarioAsync(LoadArgs load, LoadFiles files)
+    {
+        if (!load.IsBuiltIn) return await LoadScenarios.LoadAsync(load.Scenario);
+        if (files.Find(load.ScenarioId + ".json") is not { } file)
+            return (null, [$"the built-in scenario file {load.ScenarioId}.json isn't available (looked in {files.BuiltInFolder} and {files.UserFolder})."]);
+        return await LoadScenarios.LoadAsync(file.Path);
     }
 
     private static async Task<int> RunOneAsync(TestTarget target, RunOptions options, SourceLocator locator,
@@ -291,7 +373,7 @@ public static class Cli
     /// The answer to the warnings before the mount moves, with no one to ask: the --gate policy (Stop by default). They are
     /// printed first so the log says why.
     /// </summary>
-    private static GateDecision GateAnswer(IReadOnlyList<string> warnings, GateDecision policy)
+    internal static GateDecision GateAnswer(IReadOnlyList<string> warnings, GateDecision policy)
     {
         Console.WriteLine("Warnings before the mount moves:");
         foreach (var w in warnings) Console.WriteLine($"  • {w}");

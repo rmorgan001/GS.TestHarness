@@ -16,6 +16,7 @@
 
 @page "/reports"
 @page "/conformu/reports"
+@page "/load/reports"
 @implements IDisposable
 @inject ReportStore Store
 @inject DialogService Dialogs
@@ -26,7 +27,7 @@
 
 <header class="page-head">
     <h1>Reports</h1>
-    <p class="muted">@(ConformUOnly ? "Every finished ConformU Debug Log Test run, newest first." : "Every finished ASCOM Conformance Check run, newest first.")
+    <p class="muted">@($"Every finished {TestName} run, newest first.")
         Saved in <span class="mono">@Store.Folder</span>.</p>
 </header>
 
@@ -36,7 +37,7 @@
 }
 else if (_reports.Count == 0)
 {
-    <div class="empty-state"><Icon Kind="FileDocument" Size="32" /><p>@(ConformUOnly ? "No ConformU runs yet." : "No ASCOM Conformance Check runs yet.")</p><a class="btn primary" href="">Start one</a></div>
+    <div class="empty-state"><Icon Kind="FileDocument" Size="32" /><p>No @TestName runs yet.</p><a class="btn primary" href="">Start one</a></div>
 }
 else
 {
@@ -45,7 +46,7 @@ else
     // The list shows the picked run group's reports, or every report when none is picked.
     var listed = Visible;
     var all = listed.Count > 0 && listed.All(r => _checked.Contains(r.Id));
-    var prefix = ConformUOnly ? RunPageState.ConformUPrefix : "";
+    var prefix = RunPageState.PrefixOf(Kind);
     @* Run groups: a tier 1 report with the deeper reports that followed it up. Picking one makes Reviews and Summary show it. *@
     <section class="card run-groups">
         <h2>Run groups</h2>
@@ -202,8 +203,10 @@ else
 
     // Which test's reports: set by the address (conformu/reports or reports), never by the tab remembered in memory,
     // so a reload or a link opened on its own shows the right ones.
-    private bool ConformUOnly => RunPageState.IsConformUPage(Nav.ToBaseRelativePath(Nav.Uri));
-    private bool? _shownFor;
+    private TestKind Kind => RunPageState.KindOfPage(Nav.ToBaseRelativePath(Nav.Uri));
+    private TestKind? _shownFor;
+
+    private string TestName => Kind switch { TestKind.Load => "Load test", TestKind.ConformU => "ConformU Debug Log Test", _ => "ASCOM Conformance Check" };
 
     protected override async Task OnInitializedAsync()
     {
@@ -221,7 +224,7 @@ else
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => InvokeAsync(() =>
     {
         // Only to this page's own addresses: leaving it (to a report, say) must not set the tab.
-        if (Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].ToLowerInvariant() is not ("reports" or "conformu/reports")) return;
+        if (Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].ToLowerInvariant() is not ("reports" or "conformu/reports" or "load/reports")) return;
         ShowForAddress();
         StateHasChanged();
     });
@@ -231,11 +234,11 @@ else
     /// <summary>Shows the address's test's reports, and moves the top tab to that test; ticks are cleared so none is deleted unseen.</summary>
     private void ShowForAddress()
     {
-        var conformU = ConformUOnly;
-        State.Tab = conformU ? RunPageTab.ConformU : RunPageTab.Conformance;
-        if (_all is null || _shownFor == conformU) return;
-        _shownFor = conformU;
-        _reports = RunPageState.Shown(_all, conformU);
+        var kind = Kind;
+        State.Tab = RunPageState.TabOf(kind);
+        if (_all is null || _shownFor == kind) return;
+        _shownFor = kind;
+        _reports = RunPageState.Shown(_all, kind);
         _checked.Clear();
     }
 

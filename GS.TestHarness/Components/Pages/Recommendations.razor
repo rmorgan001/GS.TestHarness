@@ -16,6 +16,7 @@
 
 @page "/recommendations"
 @page "/conformu/recommendations"
+@page "/load/recommendations"
 @implements IDisposable
 @inject ReportStore Store
 @inject RunService Runs
@@ -28,7 +29,7 @@
    device are left out, so a problem fixed since doesn't come back. *@
 <header class="page-head">
     <h1>Reviews</h1>
-    <p class="muted">Every check that found a problem in the run group picked on the Reports tab (its newest tier 1 @(ConformUOnly ? "ConformU Debug Log Test" : "ASCOM Conformance Check")
+    <p class="muted">Every check that found a problem in the run group picked on the Reports tab (its newest tier 1 @RunPageState.NameOf(Kind)
         run and the deeper reports that followed it up), with the recommended fix and where the code probably is. Each server is listed apart: the
         fix is in its own code.</p>
 </header>
@@ -41,11 +42,11 @@
 }
 else if (_group is null)
 {
-    <div class="empty-state"><Icon Kind="Lightbulb" Size="32" /><p>No run group is picked. Pick one on the Reports tab to see its reviews.</p><a class="btn primary" href="@(ConformUOnly ? "conformu/reports" : "reports")">Pick a run group</a></div>
+    <div class="empty-state"><Icon Kind="Lightbulb" Size="32" /><p>No run group is picked. Pick one on the Reports tab to see its reviews.</p><a class="btn primary" href="@(RunPageState.PrefixOf(Kind))reports">Pick a run group</a></div>
 }
 else if (_set.Runs.Count == 0)
 {
-    <div class="empty-state"><Icon Kind="Lightbulb" Size="32" /><p>@(ConformUOnly ? "No ConformU runs yet." : "No ASCOM Conformance Check runs yet.")</p><a class="btn primary" href="">Start one</a></div>
+    <div class="empty-state"><Icon Kind="Lightbulb" Size="32" /><p>No @RunPageState.NameOf(Kind) runs yet.</p><a class="btn primary" href="">Start one</a></div>
 }
 else
 {
@@ -57,7 +58,10 @@ else
     <section class="card">
         <div class="rec-runs-head">
             <span class="muted">From @_set.Runs.Count latest run@(_set.Runs.Count == 1 ? "" : "s")</span>
-            <a class="btn" href="@(ConformUOnly ? "download/conformu/recommendations.md" : "download/recommendations.md")" download><Icon Kind="Download" Size="16" /> Download Markdown</a>
+            @if (Kind != TestKind.Load)
+            {
+                <a class="btn" href="@(Kind == TestKind.ConformU ? "download/conformu/recommendations.md" : "download/recommendations.md")" download><Icon Kind="Download" Size="16" /> Download Markdown</a>
+            }
         </div>
         <ul class="run-list">
             @foreach (var run in _set.Runs)
@@ -193,7 +197,7 @@ else
 
     // Which test's runs: set by the address (conformu/recommendations or recommendations), never by the tab remembered
     // in memory, so a reload or a link opened on its own shows the right ones.
-    private bool ConformUOnly => RunPageState.IsConformUPage(Nav.ToBaseRelativePath(Nav.Uri));
+    private TestKind Kind => RunPageState.KindOfPage(Nav.ToBaseRelativePath(Nav.Uri));
     private string? _builtKey;
     private RunGroup? _group;
 
@@ -215,7 +219,7 @@ else
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => InvokeAsync(() =>
     {
         // Only to this page's own addresses: leaving it (to a report, say) must not set the tab.
-        if (Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].ToLowerInvariant() is not ("recommendations" or "conformu/recommendations")) return;
+        if (Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].ToLowerInvariant() is not ("recommendations" or "conformu/recommendations" or "load/recommendations")) return;
         BuildForAddress();
         StateHasChanged();
     });
@@ -223,8 +227,8 @@ else
     /// <summary>Builds from the address's test's runs, and moves the top tab to that test.</summary>
     private void BuildForAddress()
     {
-        var conformU = ConformUOnly;
-        State.Tab = conformU ? RunPageTab.ConformU : RunPageTab.Conformance;
+        var conformU = Kind;
+        State.Tab = RunPageState.TabOf(Kind);
         if (_all is null) return;
         // The default view, or the run group picked on the Reports tab: rebuilt when either changes.
         var key = $"{conformU}|{State.GroupId}";
@@ -234,7 +238,7 @@ else
     }
 
     /// <summary>The recommendations of the run group picked on the Reports tab, or of the newest run of each device.</summary>
-    private void Rebuild(bool conformU)
+    private void Rebuild(TestKind conformU)
     {
         var runs = RunPageState.Shown(_all!, conformU);
         _group = RunGroups.Find(RunGroups.Build(runs), State.GroupId);
@@ -268,7 +272,7 @@ else
         if (Runs.IsRunning || Runs.LastReport?.Id == _lastRun) return;
         _lastRun = Runs.LastReport?.Id;
         _all = await Store.ListAsync();
-        Rebuild(ConformUOnly);
+        Rebuild(Kind);
         StateHasChanged();
     });
 

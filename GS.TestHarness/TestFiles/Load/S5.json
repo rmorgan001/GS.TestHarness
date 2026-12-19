@@ -1,0 +1,16 @@
+{
+  "id": "S5",
+  "name": "Guiding storm",
+  "minutes": 15,
+  "slots": [1],
+  "poll": { "server": "100ms" },
+  "clients": [
+    { "name": "imaging", "count": 1, "read": ["RightAscension", "Declination", "Slewing", "Tracking"], "hz": 4 },
+    { "name": "guider", "count": 1, "pulse": { "every": "1s", "axes": "both", "ms": [50, 500] } },
+    { "name": "planetarium", "count": 1, "slew": { "every": "60s", "within": "limits" } },
+    { "name": "extra", "count": 4, "read": ["RightAscension", "Declination"], "hz": 4 }
+  ],
+  "events": [ { "at": "5m", "client": "extra", "do": "drop" }, { "at": "7m", "client": "extra", "do": "stall" } ],
+  "load": { "cpu": 0, "disk": false },
+  "needs": { "motion": true, "mount": "simulator" }
+}

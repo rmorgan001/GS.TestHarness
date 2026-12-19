@@ -98,6 +98,45 @@ public class ReportTests
     }
 
     [Fact]
+    public async Task A_Load_run_has_an_RLT_reference_that_is_found_and_followed_up_like_the_others()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "gs-harness-tests-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new ReportStore(folder);
+            var conformance = Report(Result("A.X", Outcome.Fail));
+            var load = Report(Result("A.Y", Outcome.Fail)) with { Test = TestKind.Load };
+            await store.SaveAsync(conformance);
+            await store.SaveAsync(load);
+            Assert.Equal(TestKind.Conformance, conformance.Kind);
+            Assert.Equal("1-RLT0002", load.Reference);
+
+            Assert.Equal(load.Id, (await store.LoadAsync("1-RLT0002"))!.Id);
+            Assert.Equal(load.Id, (await store.LoadAsync("rlt2"))!.Id);
+            Assert.Equal(load.Id, (await store.LoadAsync("R0002"))!.Id);
+            // A prefix naming another test finds nothing, both ways.
+            Assert.Null(await store.LoadAsync("RLT0001"));
+            Assert.Null(await store.LoadAsync("RAC0002"));
+            Assert.Null(await store.LoadAsync("RCU0002"));
+
+            // It survives being saved: the kind is read back, so the reference is the same.
+            Assert.Equal(TestKind.Load, (await store.LoadAsync(load.Id))!.Kind);
+
+            var tier2 = load with { Number = 3, FollowsUpNumber = 2, Options = new RunOptions { Tier = 2, FollowsUp = load.Id } };
+            Assert.Equal("1-RLT0002", tier2.FollowsUpReference);
+            Assert.Equal("2-RLT0003", tier2.Reference);
+
+            // Only a Load run is comparable with a Load run: not with either of the other tests.
+            Assert.False(ReportStore.Comparable(load, new TestTarget(), 1, false));
+            Assert.False(ReportStore.Comparable(load, new TestTarget(), 1, true));
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
     public async Task References_are_RAC_for_conformance_runs_and_RCU_for_ConformU_runs()
     {
         var folder = Path.Combine(Path.GetTempPath(), "gs-harness-tests-" + Guid.NewGuid().ToString("N"));

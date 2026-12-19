@@ -1,4 +1,4 @@
-@* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+﻿@* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published
@@ -56,8 +56,15 @@ else if (_report is { } r)
             <h2>Run</h2>
             <dl>
                 <dt>Report</dt><dd class="mono">@r.Reference <span class="muted small">(@r.Id)</span></dd>
+                @if (r.Kind == TestKind.Load)
+                {
+                <dt>Tier</dt><dd>@Tiers.Name(r.Options.Tier)@if (r.FollowsUpReference is { } loadUp) { <span class="muted">, following up @loadUp</span> }</dd>
+                <dt>Next tier</dt><dd><span class="muted small">@LoadTiers.Outlook(r)@(LoadTiers.Next(r) is not null ? " Start it from the Run tab, under this run's results." : "")</span></dd>
+                }
+                @if (r.Kind != TestKind.Load)
+                {
                 <dt>Tier</dt><dd>@Tiers.Name(r.Options.Tier)@if (r.FollowsUpReference is { } upRef) { <span class="muted">, following up @upRef</span> }</dd>
-                @{ var outlook = Tiers.OutlookFor(r); }
+                var outlook = Tiers.OutlookFor(r);
                 <dt>Next tier</dt>
                 <dd>
                     @if (_chain.Any(c => c.Options.FollowsUp == r.Id)) { <span>Followed up: see Tiers below.</span> }
@@ -68,6 +75,7 @@ else if (_report is { } r)
                         <UncoveredTests Outlook="outlook" Max="8" />
                     }
                 </dd>
+                }
                 <dt>Server</dt><dd>@r.Target.Codebase.ServerDescription()</dd>
                 <dt>Motion</dt><dd>@(r.Options.AllowMotion ? "allowed" : "not allowed")</dd>
                 <dt>Settings writes</dt><dd>@(r.Options.AllowSettingsWrites ? "allowed" : "not allowed")</dd>
@@ -92,10 +100,22 @@ else if (_report is { } r)
                 <a class="btn" href="download/@(r.Id).md" download><Icon Kind="Download" Size="16" /> Markdown</a>
                 <a class="btn" href="download/@(r.Id).json" download><Icon Kind="CodeBraces" Size="16" /> JSON</a>
                 <a class="btn" href="download/@(r.Id).csv" download><Icon Kind="Download" Size="16" /> CSV</a>
+                @if (r.Load?.CsvFile is not null)
+                {
+                    <a class="btn" href="download/calls/@(r.Id).csv" download title="Every timed call of the run"><Icon Kind="Download" Size="16" /> Every call (CSV)</a>
+                }
                 <a class="btn" href="reports/@(r.Id)/print" target="_blank" rel="noopener"><Icon Kind="FileDocument" Size="16" /> Print / PDF</a>
             </div>
         </section>
     </div>
+
+    @* A Load test: what was measured, member by member. *@
+    @if (r.Load is { } load)
+    {
+        <section class="card" id="load">
+            <LoadSummaryView Summary="load" />
+        </section>
+    }
 
     @* A ConformU Debug Log Test: what became of each problem the log reported, over this report's tiers. *@
     @if (ConformUSummary.Build(_chain.Count > 0 ? _chain : [r]) is { } conformUSummary)
@@ -162,7 +182,7 @@ else
         => run.Results.Where(x => x.IsProblem).Select(x => x.Number).Where(n => n > 0).Distinct().Order();
 
     /// <summary>The list this report belongs in: the ConformU Debug Log Test's Reports for a ConformU run, else the conformance check's.</summary>
-    private string ListHref => _report is { } r && RunPageState.IsConformU(r) ? RunPageState.ConformUPrefix + "reports" : "reports";
+    private string ListHref => _report?.Kind switch { TestKind.Load => RunPageState.LoadPrefix + "reports", TestKind.ConformU => RunPageState.ConformUPrefix + "reports", _ => "reports" };
 
     protected override async Task OnParametersSetAsync()
     {
@@ -175,6 +195,6 @@ else
         var all = _report is null ? [] : await Store.ListAsync();
         _chain = _report is null ? [] : Tiers.Chain(_report, all);
         // The top tab follows the report, so its Reports sub-tab leads back to the list it is in.
-        if (_report is { } shown) State.Tab = RunPageState.IsConformU(shown) ? RunPageTab.ConformU : RunPageTab.Conformance;
+        if (_report is { } shown) State.Tab = RunPageState.TabOf(shown.Kind);
     }
 }

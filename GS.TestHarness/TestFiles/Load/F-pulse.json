@@ -1,0 +1,15 @@
+{
+  "id": "F-pulse",
+  "name": "Pulse focus (tier 2)",
+  "minutes": 2,
+  "slots": [1],
+  "poll": { "server": "100ms" },
+  "clients": [
+    { "name": "imaging", "count": 1, "read": ["RightAscension", "Declination", "Slewing", "Tracking"], "hz": 4 },
+    { "name": "guider", "count": 1, "pulse": { "every": "500ms", "axes": "both", "ms": [50, 300] } },
+    { "name": "planetarium", "count": 1, "slew": { "every": "30s", "within": "limits" } },
+    { "name": "extra", "count": 2, "read": ["RightAscension", "Declination"], "hz": 4 }
+  ],
+  "load": { "cpu": 0, "disk": false },
+  "needs": { "motion": true, "mount": "simulator" }
+}

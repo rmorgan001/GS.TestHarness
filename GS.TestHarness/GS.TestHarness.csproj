@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -14,6 +14,25 @@
   <ItemGroup>
     <None Include="..\LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- The Load test's built-in scenarios and limits ship beside the app (and in the release zip). The other TestFiles are the tests' own. The Web SDK already
+       treats *.json as Content, so those are updated, not added again. -->
+  <ItemGroup>
+    <Content Include="TestFiles\Load\**" Exclude="TestFiles\Load\**\*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="TestFiles\Load\**\*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The mount emulator is built first and copied beside the app in Emulator (the release zip gets it from its own publish step). -->
+  <ItemGroup>
+    <ProjectReference Include="..\GS.MountEmulator\GS.MountEmulator.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <Target Name="CopyMountEmulator" AfterTargets="Build" Condition="'$(Configuration)' != ''">
+    <ItemGroup>
+      <EmulatorFile Include="..\GS.MountEmulator\bin\$(Configuration)\$(TargetFramework)\**" />
+    </ItemGroup>
+    <Copy SourceFiles="@(EmulatorFile)" DestinationFiles="@(EmulatorFile->'$(OutDir)Emulator\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="ASCOM.Alpaca.Components" Version="3.1.0" />

@@ -1,4 +1,4 @@
-/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+﻿/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published
@@ -134,7 +134,7 @@ public class CatalogTests
         Assert.Contains(TestCatalog.FollowedUp(1), e => e.Key == "Tracking.RightAscensionRate.Moves");
         Assert.Empty(TestCatalog.FollowedUp(Tiers.Max));
         Assert.All(chains.Where(c => c.ConformU), c => Assert.All(c.Tier2.Concat(c.Tier3), e => Assert.Equal("ConformU", e.Group)));
-        Assert.All(chains.Where(c => !c.ConformU), c => Assert.All(c.Tier2.Concat(c.Tier3), e => Assert.Equal("Diagnose", e.Group)));
+        Assert.All(chains.Where(c => !c.ConformU), c => Assert.All(c.Tier2.Concat(c.Tier3), e => Assert.Equal(c.Test.Group == "Load" ? "Load" : "Diagnose", e.Group)));
     }
 
     [Fact]
