@@ -6,6 +6,12 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+### Fixed
+- **A Load run on more than one GS.Mounts slot failed before it started** with `IndexOutOfRangeException`: the control client chose slot -1. It now takes the first slot (1.4.0 and 1.5.0 had this).
+
+### Changed
+- **A Load run turns tracking on when its pulses need it.** A mount that isn't tracking refuses every PulseGuide, so a client that pulses now finds tracking off, turns it on (the report says so) and turns it off again at the end. A mount that can't be told to track is noted, and its pulses are refused as before.
+
 ## [1.5.0] - 2026-12-19
 
 ### Added
