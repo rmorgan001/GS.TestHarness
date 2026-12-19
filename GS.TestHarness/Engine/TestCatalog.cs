@@ -150,6 +150,18 @@ public static class TestCatalog
             E("Load", "HarnessOverloaded", "Say when the harness itself fell behind, so its timings aren't blamed on the server.", "A call counts as harness-late when it began more than 50 ms after it was due while the client had finished its previous call.", "Fail when 1% or more of the calls were harness-late.", "Harness"),
             E("Load", "Errors", "Calls under load must not fail.", "Every call's error is counted by member and kind, with the first message.", "Fail for a member with any failed call.", "Harness"),
             E("Load", "Limit", "A Load run is judged against the limits in limits.json, one finding per limit (the finding's member names the limit).", "The figure measured from the client's own timings against the limit's maximum; a limit that needs figures the harness doesn't read yet is skipped as not measured, never passed.", "Fail when the measured figure is over the limit; Pass when under; Skipped when not measured.", "Harness"),
+            E("Load", "Diagnose", "Say where the delay behind a failed limit came from: lock wait, thread wake, link queue, the mount link, a garbage collection or the CPU.",
+                "Runs a focused scenario for the failed limit (F-pulse for the pulse limits, F-reads for the rest) and reads the server's figures at its end: the stage that waited longest (5 ms or more) is the cause; with none, a PC or server process averaging 90% CPU is. With the server's source folder set, lists the lines near PulseGuide that hold locks, start threads, queue on the link, allocate or spin.",
+                "Fail when the focused run failed the limit again, with the cause, the figures and the change to make; Warning when it didn't (the cause is read from the first run's figures).", "Harness")
+                with { Tier = 2, FollowsUp = ["Load.Limit"] },
+            E("Load", "Confirm", "Confirm tier 2's cause: the failing scenario run three times.",
+                "Runs the scenario from the tier 1 run three times, each at most 5 minutes unless --minutes says otherwise, and reads the cause from the server's figures each time it fails the limit.",
+                "Fail (confirmed) when the limit failed in at least two runs with the cause tier 2 named; Warning when it failed but not consistently or with another cause; Info when it never failed again.", "Harness")
+                with { Tier = 3, FollowsUp = ["Load.Diagnose"] },
+            E("Load", "Summary", "The final analysis of a Load run's tiers: what was run, what was confirmed, how it compares with the earlier run and what to change.",
+                "Puts together the three runs of tier 3, their comparison with the previous saved run on this PC, and the fixes for the causes it confirmed. Says when the repeats were shortened.",
+                "Fail when a cause was confirmed; Warning when something failed but wasn't confirmed; Info when nothing failed again.", "Harness")
+                with { Tier = 3, FollowsUp = ["Load.Diagnose"] },
             E("Load", "Hung", "Calls under load must answer.", "A call that doesn't answer within the call timeout is hung.", "Error for a member with any hung call.", "Harness"),
 
             // ---------- Connection ----------

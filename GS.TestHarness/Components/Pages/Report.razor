@@ -56,6 +56,11 @@ else if (_report is { } r)
             <h2>Run</h2>
             <dl>
                 <dt>Report</dt><dd class="mono">@r.Reference <span class="muted small">(@r.Id)</span></dd>
+                @if (r.Kind == TestKind.Load)
+                {
+                <dt>Tier</dt><dd>@Tiers.Name(r.Options.Tier)@if (r.FollowsUpReference is { } loadUp) { <span class="muted">, following up @loadUp</span> }</dd>
+                <dt>Next tier</dt><dd><span class="muted small">@LoadTiers.Outlook(r)@(LoadTiers.Next(r) is not null ? " Start it from the Run tab, under this run's results." : "")</span></dd>
+                }
                 @if (r.Kind != TestKind.Load)
                 {
                 <dt>Tier</dt><dd>@Tiers.Name(r.Options.Tier)@if (r.FollowsUpReference is { } upRef) { <span class="muted">, following up @upRef</span> }</dd>

@@ -149,19 +149,22 @@ public static class Cli
                 Console.Error.WriteLine($"--run Load: {loadProblem}");
                 return 2;
             }
-            var (scenario, scenarioProblems) = await ResolveScenarioAsync(loadArgs, LoadFiles.For(store));
+            // A follow-up chooses its own scenarios from the run it follows up.
+            var (scenario, scenarioProblems) = loadArgs.Follow is not null
+                ? (new LoadScenario { Id = "follow-up", Name = "Follow-up" }, (IReadOnlyList<string>)[])
+                : await ResolveScenarioAsync(loadArgs, LoadFiles.For(store));
             if (scenario is null)
             {
                 foreach (var p in scenarioProblems) Console.Error.WriteLine($"--run Load: {p}");
                 return 2;
             }
-            if (LoadCli.CheckScenario(scenario, options.AllowMotion, options.Mount) is { } mismatch)
+            if (loadArgs.Follow is null && LoadCli.CheckScenario(scenario, options.AllowMotion, options.Mount) is { } mismatch)
             {
                 Console.Error.WriteLine($"--run Load: {mismatch}");
                 return 2;
             }
-            if (Flag("--dry-run")) return LoadDryRun(target, server, options, loadArgs, scenario);
-            return await LoadRun.RunAsync(target, server, options, loadArgs, scenario, store, Value("--md"), gatePolicy);
+            if (Flag("--dry-run") && loadArgs.Follow is null) return LoadDryRun(target, server, options, loadArgs, scenario);
+            return await LoadRun.RunAsync(target, server, options, loadArgs, scenario, store, Value("--md"), gatePolicy, locator);
         }
 
         // --conformu <log>: follow up a ConformU debug log (as the ConformU Debug Log Test): only its problem members,

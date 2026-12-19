@@ -571,6 +571,21 @@ else
         {
             <LoadSummaryView Summary="loadSummary" />
         }
+        @if (Runs.LastReport is { } tiered)
+        {
+            <div class="tier-next">
+                <p class="tier-next-title">@Tiers.Name(tiered.Options.Tier)</p>
+                <p class="muted">@LoadTiers.Outlook(tiered)</p>
+                @if (LoadTiers.Next(tiered) is { } loadNext)
+                {
+                    <p class="muted small">@(loadNext.Tier == 2
+                        ? "Runs a focused scenario for each failed limit and reads the server's figures to say where the delay came from; with the server's source folder set, lists the code to look at."
+                        : $"Runs the failing scenario {LoadTiers.Repeats} times (at most {LoadTiers.RepeatLength.TotalMinutes:0} minutes each) to confirm the cause, compares with the earlier run and ends with the summary and the recommended fix.")</p>
+                    <button class="btn primary" disabled="@Runs.IsRunning" @onclick="() => StartLoadFollowUp(tiered)"><Icon Kind="Play" Size="18" /> Run @Tiers.Name(loadNext.Tier)</button>
+                }
+                @if (_loadError is { } followError) { <p class="conformu-error">@followError</p> }
+            </div>
+        }
         <ResultsTable Results="Runs.Results" Empty="No findings." Limit="Runs.ScoreLimit" Adjusted="Runs.AdjustedCount" />
     </section>
 }
@@ -876,6 +891,23 @@ else
         if (!await ConfirmStartAsync("Safety Warning!", server.RunTarget, options) || Runs.IsRunning) return;
         Saved.SaveOptions(options);
         if (!Runs.StartLoad(server.RunTarget, codebase, options, args, scenario)) _loadError = "A run is already under way.";
+    }
+
+    /// <summary>Runs the Load test's next tier for <paramref name="from"/>, with the Load panel's slots, clients, load generators and emulator.</summary>
+    private async Task StartLoadFollowUp(RunReport from)
+    {
+        if (Bench.Selected is not { } server || Runs.IsRunning) return;
+        _loadError = null;
+        var options = CurrentOptions();
+        var codebase = server.Target.Codebase;
+        var args = new LoadArgs { Scenario = "", Clients = Math.Max(1, _clients), CpuPercent = Math.Clamp(_cpu, 0, 100), Disk = _disk, Defender = _defender,
+            UsbTopology = string.IsNullOrWhiteSpace(_usb) ? null : _usb,
+            Emulators = _emulator.Split([' ', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) };
+        if (LoadTiers.Problem(from.Options.Tier + 1, from) is { } why) { _loadError = why; return; }
+        if (!await ConfirmStartAsync("Safety Warning!", server.RunTarget, options) || Runs.IsRunning) return;
+        Saved.SaveOptions(options);
+        var placeholder = new LoadScenario { Id = "follow-up", Name = "Follow-up" };
+        if (!Runs.StartLoad(server.RunTarget, codebase, options, args, placeholder, from, Locator)) _loadError = "A run is already under way.";
     }
 
     // ---------- ConformU log ----------

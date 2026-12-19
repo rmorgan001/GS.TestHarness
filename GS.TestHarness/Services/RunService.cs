@@ -235,7 +235,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
     /// Starts a Load run (the same one-run-at-a-time rule as the other tests, and the same Stop). The pre-motion gate is asked of
     /// whoever has the page open. False if a run is already under way.
     /// </summary>
-    internal bool StartLoad(TestTarget target, Codebase server, RunOptions options, LoadArgs args, LoadScenario scenario)
+    internal bool StartLoad(TestTarget target, Codebase server, RunOptions options, LoadArgs args, LoadScenario scenario, RunReport? followsUp = null, SourceLocator? source = null)
     {
         CancellationToken runToken;
         lock (_gate)
@@ -265,11 +265,11 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
             runToken = _cts.Token;
         }
         RaiseChanged();
-        _ = Task.Run(() => RunLoadAsync(target, server, options, args, scenario, runToken));
+        _ = Task.Run(() => RunLoadAsync(target, server, options, args, scenario, followsUp, source, runToken));
         return true;
     }
 
-    private async Task RunLoadAsync(TestTarget target, Codebase server, RunOptions options, LoadArgs args, LoadScenario scenario, CancellationToken token)
+    private async Task RunLoadAsync(TestTarget target, Codebase server, RunOptions options, LoadArgs args, LoadScenario scenario, RunReport? followsUp, SourceLocator? source, CancellationToken token)
     {
         var entry = servers.FindDevice(target);
         var reserved = false;
@@ -283,7 +283,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
                 reserved = true;
             }
             token.ThrowIfCancellationRequested();
-            var outcome = await LoadRun.ExecuteAsync(new LoadRunPlan(target, server, options, args, scenario, store),
+            var outcome = await LoadRun.ExecuteAsync(new LoadRunPlan(target, server, options, args, scenario, store) { FollowsUp = followsUp, Source = source },
                 warnings => AskGateAsync(warnings, token),
                 text => { lock (_gate) Status = text; RaiseChanged(); },
                 p => { LoadProgress = p; RaiseChanged(); },

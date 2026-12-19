@@ -20,7 +20,17 @@ using GS.TestHarness.Engine;
 namespace GS.TestHarness;
 
 /// <summary>What a Load run is to do: the server, the options, the scenario and where the report goes.</summary>
-internal sealed record LoadRunPlan(TestTarget Target, Codebase Server, RunOptions Options, LoadArgs Args, LoadScenario Scenario, ReportStore Store);
+internal sealed record LoadRunPlan(TestTarget Target, Codebase Server, RunOptions Options, LoadArgs Args, LoadScenario Scenario, ReportStore Store)
+{
+    /// <summary>For a tier 2 or 3 run, the report it follows up (its tiers run focused or repeated runs: see <see cref="LoadFollowUp"/>).</summary>
+    public RunReport? FollowsUp { get; init; }
+
+    /// <summary>Whether the run's report is saved; a tier's own runs are not, only the report the tier makes of them.</summary>
+    public bool Save { get; init; } = true;
+
+    /// <summary>The server's source, for a tier 2 code review.</summary>
+    public SourceLocator? Source { get; init; }
+}
 
 /// <summary>How a Load run ended: its report (saved unless <see cref="SaveError"/>), or why it never began.</summary>
 internal sealed record LoadOutcome
@@ -53,9 +63,10 @@ internal static class LoadRun
     public static async Task<LoadOutcome> ExecuteAsync(LoadRunPlan plan, Func<IReadOnlyList<string>, Task<GateDecision>> askGate,
         Action<string>? status, Action<LoadProgress>? progress, CancellationToken token)
     {
+        if (plan.FollowsUp is not null) return await LoadFollowUp.ExecuteAsync(plan, askGate, status, progress, token);
         var (target, server, options, args, scenario, store) = plan;
         var callTimeout = TimeSpan.FromSeconds(options.CallTimeoutSeconds);
-        var length = args.Minutes is { } m ? TimeSpan.FromMinutes(m) : scenario.Length;
+        var length = LengthOverride ?? (args.Minutes is { } m ? TimeSpan.FromMinutes(m) : scenario.Length);
         var emulatorSpecs = new List<EmulatorSpec>();
         foreach (var text in args.Emulators)
         {
@@ -168,6 +179,7 @@ internal static class LoadRun
             result.Notes.Add($"The PC averaged {host.PcCpuAvg:0}% CPU with no CPU load generator on: something else was using it, which will have slowed the calls.");
 
         var report = LoadReportBuilder.Build(id, target, options, identity, started, scenario, result, limits, baseline, pc, host, generators?.Running);
+        if (!plan.Save) return new LoadOutcome { Report = report, Result = result };
         try
         {
             await store.SaveAsync(report);
@@ -222,12 +234,24 @@ internal static class LoadRun
     /// failed or hung, 2 the options can't be used, 3 stopped.
     /// </summary>
     public static async Task<int> RunAsync(TestTarget target, Codebase server, RunOptions options, LoadArgs args, LoadScenario scenario,
-        ReportStore store, string? markdownPath, GateDecision gatePolicy)
+        ReportStore store, string? markdownPath, GateDecision gatePolicy, SourceLocator? source = null)
     {
-        if (args.Follow is not null)
+        RunReport? followsUp = null;
+        if (args.Follow is { } followId)
         {
-            Console.Error.WriteLine("--run Load: --follow isn't available yet (the follow-up tiers come in a later step).");
-            return 2;
+            try { followsUp = await store.LoadAsync(followId); }
+            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { followsUp = null; }
+            if (followsUp is null)
+            {
+                Console.Error.WriteLine($"--run Load: --follow {followId}: no saved report with that reference or id in {store.Folder}.");
+                return 2;
+            }
+            if (LoadTiers.Problem(followsUp.Options.Tier + 1, followsUp) is { } followProblem)
+            {
+                Console.Error.WriteLine($"--run Load: --follow {followId}: {followProblem}");
+                return 2;
+            }
+            Console.WriteLine($"Tier {followsUp.Options.Tier + 1}, following up {followsUp.Reference}: {string.Join(", ", LoadTiers.Next(followsUp)!.Limits)}.");
         }
 
         var length = args.Minutes is { } m ? TimeSpan.FromMinutes(m) : scenario.Length;
@@ -245,7 +269,7 @@ internal static class LoadRun
         var lastMinute = 0;
         try
         {
-            var outcome = await ExecuteAsync(new LoadRunPlan(target, server, options, args, scenario, store),
+            var outcome = await ExecuteAsync(new LoadRunPlan(target, server, options, args, scenario, store) { FollowsUp = followsUp, Source = source },
                 warnings => Task.FromResult(Cli.GateAnswer(warnings, gatePolicy)), null,
                 p =>
                 {
@@ -297,6 +321,9 @@ internal static class LoadRun
             Console.CancelKeyPress -= onCancel;
         }
     }
+
+    /// <summary>For the harness's own tests: every run is this long, so a tier's several runs are seconds, not minutes.</summary>
+    internal static TimeSpan? LengthOverride { get; set; }
 
     /// <summary>How often the server's figures are read (a minute; the harness's own tests shorten it).</summary>
     internal static TimeSpan SampleInterval { get; set; } = TimeSpan.FromMinutes(1);

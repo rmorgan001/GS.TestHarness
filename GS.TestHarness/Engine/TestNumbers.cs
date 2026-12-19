@@ -275,12 +275,15 @@ public static class TestNumbers
         (2020, "Diagnose.Discovery"),
         (2021, "Diagnose.LostConnection"),
         (2022, "Diagnose.Hangs"),
+        (2023, "Load.Diagnose"),
         (3001, "Diagnose.{member}.Cause"),
         (3002, "Diagnose.{member}.Summary"),
         (3003, "ConformU.Diagnose.{member}.Cause"),
         (3004, "ConformU.Diagnose.{member}.Summary"),
         (3005, "Diagnose.SlewSettleTime.Cause"),
         (3006, "Diagnose.SlewSettleTime.Summary"),
+        (3007, "Load.Confirm"),
+        (3008, "Load.Summary"),
     ];
 
     private static readonly Dictionary<string, int> ByKey = All.Where(t => !t.Key.StartsWith(Retired))

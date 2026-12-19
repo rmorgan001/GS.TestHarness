@@ -79,9 +79,12 @@ public static class LoadCli
     /// <summary>The Load options of a command line, or why they can't be used.</summary>
     public static (LoadArgs? Args, string? Problem) Parse(Func<string, string?> value, Func<string, bool> flag, IReadOnlyList<string> allArgs)
     {
-        if (value("--scenario") is not { Length: > 0 } scenario)
+        // A follow-up takes its scenarios from the run it follows up.
+        var following = value("--follow") is { Length: > 0 };
+        var scenario = value("--scenario") ?? "";
+        if (scenario.Length == 0 && !following)
             return (null, "--scenario is needed: a built-in scenario (S1-S15, P1-P5) or the path of a scenario file.");
-        if (!BuiltIn.IsMatch(scenario) && !File.Exists(scenario))
+        if (!following && !BuiltIn.IsMatch(scenario) && !File.Exists(scenario))
             return (null, $"--scenario {scenario}: not a built-in scenario (S1-S15, P1-P5) and no such file.");
 
         int? Positive(string name, out string? problem)
