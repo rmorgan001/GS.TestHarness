@@ -1,0 +1,53 @@
+// Pulse test P2. Needs the mount emulator behind the server (--emulator): it answers one Normal-lane reply in 400 ms every 30 s. Judges lock wait when a reply is slow; the express lane must stay clear.
+{
+  "id": "P2",
+  "name": "Pulses during a slow reply",
+  "minutes": 15,
+  "slots": [1, 2, 3, 4, 5, 6],
+  "poll": {
+    "server": "100ms"
+  },
+  "clients": [
+    { "name": "imaging", "count": 6, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 6, "pulse": { "every": "1s", "axes": "both", "ms": [50, 500] } }
+  ],
+  "events": [
+    { "at": "30s", "do": "slowreply", "ms": 400 },
+    { "at": "60s", "do": "slowreply", "ms": 400 },
+    { "at": "90s", "do": "slowreply", "ms": 400 },
+    { "at": "120s", "do": "slowreply", "ms": 400 },
+    { "at": "150s", "do": "slowreply", "ms": 400 },
+    { "at": "180s", "do": "slowreply", "ms": 400 },
+    { "at": "210s", "do": "slowreply", "ms": 400 },
+    { "at": "240s", "do": "slowreply", "ms": 400 },
+    { "at": "270s", "do": "slowreply", "ms": 400 },
+    { "at": "300s", "do": "slowreply", "ms": 400 },
+    { "at": "330s", "do": "slowreply", "ms": 400 },
+    { "at": "360s", "do": "slowreply", "ms": 400 },
+    { "at": "390s", "do": "slowreply", "ms": 400 },
+    { "at": "420s", "do": "slowreply", "ms": 400 },
+    { "at": "450s", "do": "slowreply", "ms": 400 },
+    { "at": "480s", "do": "slowreply", "ms": 400 },
+    { "at": "510s", "do": "slowreply", "ms": 400 },
+    { "at": "540s", "do": "slowreply", "ms": 400 },
+    { "at": "570s", "do": "slowreply", "ms": 400 },
+    { "at": "600s", "do": "slowreply", "ms": 400 },
+    { "at": "630s", "do": "slowreply", "ms": 400 },
+    { "at": "660s", "do": "slowreply", "ms": 400 },
+    { "at": "690s", "do": "slowreply", "ms": 400 },
+    { "at": "720s", "do": "slowreply", "ms": 400 },
+    { "at": "750s", "do": "slowreply", "ms": 400 },
+    { "at": "780s", "do": "slowreply", "ms": 400 },
+    { "at": "810s", "do": "slowreply", "ms": 400 },
+    { "at": "840s", "do": "slowreply", "ms": 400 },
+    { "at": "870s", "do": "slowreply", "ms": 400 }
+  ],
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": true,
+    "mount": "simulator"
+  }
+}

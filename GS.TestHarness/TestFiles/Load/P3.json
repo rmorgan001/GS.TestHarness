@@ -1,0 +1,22 @@
+// Pulse test P3. The CPU hog at 100% of all cores. Judges thread wake.
+{
+  "id": "P3",
+  "name": "Pulses with the CPU at 100%",
+  "minutes": 15,
+  "slots": [1, 2, 3, 4, 5, 6],
+  "poll": {
+    "server": "100ms"
+  },
+  "clients": [
+    { "name": "imaging", "count": 6, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 6, "pulse": { "every": "1s", "axes": "both", "ms": [50, 500] } }
+  ],
+  "load": {
+    "cpu": 100,
+    "disk": false
+  },
+  "needs": {
+    "motion": true,
+    "mount": "simulator"
+  }
+}

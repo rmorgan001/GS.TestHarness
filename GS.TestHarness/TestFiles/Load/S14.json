@@ -1,0 +1,26 @@
+// From the performance test plan. S12 repeated with the mount on the same hub as the cameras, on a separate hub, and on a port directly on the PC. Run it three times and record each layout in the USB topology.
+{
+  "id": "S14",
+  "name": "Hub layouts",
+  "minutes": 15,
+  "slots": [1],
+  "poll": {
+    "server": "100ms"
+  },
+  "clients": [
+    { "name": "imaging", "count": 1, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 1, "pulse": { "every": "2s", "axes": "both", "ms": [50, 500] } },
+    { "name": "camera1", "count": 1, "camera": { "role": "imaging1", "exposure": "2s", "download": true } },
+    { "name": "camera2", "count": 1, "camera": { "role": "imaging2", "exposure": "2s", "download": true } },
+    { "name": "guidecam", "count": 1, "camera": { "role": "guide", "exposure": "1500ms", "download": true } }
+  ],
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": true,
+    "mount": "real",
+    "cameras": ["imaging1", "imaging2", "guide"]
+  }
+}

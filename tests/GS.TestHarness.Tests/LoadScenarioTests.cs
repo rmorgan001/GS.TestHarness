@@ -1,4 +1,4 @@
-/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+﻿/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published
@@ -59,13 +59,15 @@ public class LoadScenarioTests
         Assert.Equal("Guiding storm", s!.Name);
         Assert.Equal(TimeSpan.FromMinutes(15), s.Length);
         Assert.Equal(TimeSpan.FromMilliseconds(100), s.Poll.Server!.Value.Value);
-        Assert.Equal(4, s.Clients.Count);
-        Assert.Equal(4, s.Clients.Single(c => c.Name == "extra").Count);
+        Assert.Equal([1, 2, 3, 4, 5, 6], s.Slots); // the plan's S5 is six slots
+        Assert.Equal(3, s.Clients.Count);
+        Assert.Equal(6, s.Clients.Single(c => c.Name == "guider").Count);
+        Assert.Equal(2, s.Clients.Single(c => c.Name == "planetarium").Count); // slews on two slots
         var guider = s.Clients.Single(c => c.Name == "guider");
         Assert.Equal(TimeSpan.FromSeconds(1), guider.Pulse!.Every.Value);
         Assert.Equal([50, 500], guider.Pulse.Ms);
         Assert.Equal(TimeSpan.FromSeconds(60), s.Clients.Single(c => c.Name == "planetarium").Slew!.Every.Value);
-        Assert.Equal([TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(7)], s.Events.Select(e => e.At.Value));
+        Assert.Empty(s.Events);
         Assert.True(s.Needs.Motion);
     }
 

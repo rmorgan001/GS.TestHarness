@@ -1,0 +1,22 @@
+// From the performance test plan. 1 mount at 100 ms poll; RA/Dec/Slewing at 4 Hz; PulseGuide every 2 s, 50-500 ms. The plan's browser tab on Overview is opened by hand.
+{
+  "id": "S2",
+  "name": "One real imaging night",
+  "minutes": 15,
+  "slots": [1],
+  "poll": {
+    "server": "100ms"
+  },
+  "clients": [
+    { "name": "imaging", "count": 1, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 1, "pulse": { "every": "2s", "axes": "both", "ms": [50, 500] } }
+  ],
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": true,
+    "mount": "simulator"
+  }
+}

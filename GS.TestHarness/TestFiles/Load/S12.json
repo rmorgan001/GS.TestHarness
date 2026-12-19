@@ -1,0 +1,26 @@
+// From the performance test plan. S11 with a second imaging camera on the same hub, both downloading at once.
+{
+  "id": "S12",
+  "name": "Two imaging cameras",
+  "minutes": 15,
+  "slots": [1],
+  "poll": {
+    "server": "100ms"
+  },
+  "clients": [
+    { "name": "imaging", "count": 1, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 1, "pulse": { "every": "2s", "axes": "both", "ms": [50, 500] } },
+    { "name": "camera1", "count": 1, "camera": { "role": "imaging1", "exposure": "2s", "download": true } },
+    { "name": "camera2", "count": 1, "camera": { "role": "imaging2", "exposure": "2s", "download": true } },
+    { "name": "guidecam", "count": 1, "camera": { "role": "guide", "exposure": "1500ms", "download": true } }
+  ],
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": true,
+    "mount": "real",
+    "cameras": ["imaging1", "imaging2", "guide"]
+  }
+}

@@ -1,0 +1,22 @@
+// From the performance test plan. S2 with a real Sky-Watcher mount over USB serial. Record the USB topology and the adapter's latency timer.
+{
+  "id": "S10",
+  "name": "Real hardware",
+  "minutes": 15,
+  "slots": [1],
+  "poll": {
+    "server": "100ms"
+  },
+  "clients": [
+    { "name": "imaging", "count": 1, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 1, "pulse": { "every": "2s", "axes": "both", "ms": [50, 500] } }
+  ],
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": true,
+    "mount": "real"
+  }
+}

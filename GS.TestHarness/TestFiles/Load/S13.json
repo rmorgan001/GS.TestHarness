@@ -1,0 +1,26 @@
+// From the performance test plan. S12 plus a focuser and filter wheel moving between frames. The harness can't drive those yet, so this is S12: move them by hand from a capture app, and note it.
+{
+  "id": "S13",
+  "name": "Full rig",
+  "minutes": 15,
+  "slots": [1],
+  "poll": {
+    "server": "100ms"
+  },
+  "clients": [
+    { "name": "imaging", "count": 1, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 1, "pulse": { "every": "2s", "axes": "both", "ms": [50, 500] } },
+    { "name": "camera1", "count": 1, "camera": { "role": "imaging1", "exposure": "2s", "download": true } },
+    { "name": "camera2", "count": 1, "camera": { "role": "imaging2", "exposure": "2s", "download": true } },
+    { "name": "guidecam", "count": 1, "camera": { "role": "guide", "exposure": "1500ms", "download": true } }
+  ],
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": true,
+    "mount": "real",
+    "cameras": ["imaging1", "imaging2", "guide"]
+  }
+}

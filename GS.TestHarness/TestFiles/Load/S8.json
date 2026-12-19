@@ -1,0 +1,22 @@
+// From the performance test plan. S3 for 12 hours. The working-set growth limit is judged after the first hour.
+{
+  "id": "S8",
+  "name": "Soak",
+  "minutes": 720,
+  "slots": [1, 2, 3, 4, 5, 6],
+  "poll": {
+    "server": "100ms"
+  },
+  "clients": [
+    { "name": "imaging", "count": 6, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 6, "pulse": { "every": "2s", "axes": "both", "ms": [50, 500] } }
+  ],
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": true,
+    "mount": "simulator"
+  }
+}

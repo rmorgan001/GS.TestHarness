@@ -1,0 +1,22 @@
+// Pulse test P5. 30 minutes with no GS.Mounts window open, on the power-saving plan; check Task Manager's Efficiency mode column yourself. Judges power throttling.
+{
+  "id": "P5",
+  "name": "Pulses with no window open",
+  "minutes": 30,
+  "slots": [1, 2, 3, 4, 5, 6],
+  "poll": {
+    "server": "100ms"
+  },
+  "clients": [
+    { "name": "imaging", "count": 6, "read": ["RightAscension", "Declination", "Slewing"], "hz": 4 },
+    { "name": "guider", "count": 6, "pulse": { "every": "1s", "axes": "both", "ms": [50, 500] } }
+  ],
+  "load": {
+    "cpu": 0,
+    "disk": false
+  },
+  "needs": {
+    "motion": true,
+    "mount": "simulator"
+  }
+}
