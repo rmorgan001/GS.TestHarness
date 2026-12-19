@@ -6,6 +6,11 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-19
+
+### Added
+- **The performance test plan's scenarios are built in.** The Load test now ships S1 to S4, S6 to S8, S10 to S14 and P1 to P5 beside S5 and S15, so `--run Load --scenario S3` (or P2, and so on) runs the plan's scenario. S5 and S15 now match the plan: S5 is six slots with a pulse a second on both axes and a slew a minute on two slots; S15 unplugs and replugs the mount's lead, then power-cycles the shared hub, with the cameras downloading. Each file's first line says what must be done by hand (the browsers and phones for S6 and P4, the power plan for P5, the focuser and filter wheel for S13). S9 (cold start) has no file, because it is a reboot, not a run.
+
 ## [1.4.0] - 2026-12-19
 
 ### Changed
