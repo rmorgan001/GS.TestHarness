@@ -172,6 +172,15 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
     /// <summary>The ConformU log the run under way (or the last run) follows up; null for an ordinary run.</summary>
     public ConformULog? ConformU { get; private set; }
 
+    /// <summary>Which test the run under way (or the last run) is.</summary>
+    public TestKind Kind { get; private set; } = TestKind.Conformance;
+
+    /// <summary>How far a Load run has got (null for any other run, and before the first report).</summary>
+    public LoadProgress? LoadProgress { get; private set; }
+
+    /// <summary>The scenario of the Load run under way (or the last one).</summary>
+    public LoadScenario? LoadScenario { get; private set; }
+
     public IReadOnlyList<CheckResult> Results
     {
         get { lock (_gate) return [.. _results]; }
@@ -200,6 +209,9 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
             Target = target;
             Options = options;
             ConformU = conformU;
+            Kind = conformU is not null ? TestKind.ConformU : TestKind.Conformance;
+            LoadProgress = null;
+            LoadScenario = null;
             Progress = null;
             LastReport = null;
             Status = $"Connecting to {target.Display}…";
@@ -217,6 +229,104 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
         RaiseChanged();
         _ = Task.Run(() => RunOneAsync(target, options, conformU, followsUp, runToken, chain));
         return true;
+    }
+
+    /// <summary>
+    /// Starts a Load run (the same one-run-at-a-time rule as the other tests, and the same Stop). The pre-motion gate is asked of
+    /// whoever has the page open. False if a run is already under way.
+    /// </summary>
+    internal bool StartLoad(TestTarget target, Codebase server, RunOptions options, LoadArgs args, LoadScenario scenario)
+    {
+        CancellationToken runToken;
+        lock (_gate)
+        {
+            if (IsRunning) return false;
+            IsRunning = true;
+            _connected = false;
+            _wasConnected = null;
+            Target = target;
+            Options = options;
+            ConformU = null;
+            Kind = TestKind.Load;
+            LoadScenario = scenario;
+            LoadProgress = null;
+            Progress = null;
+            LastReport = null;
+            Status = $"Connecting to {target.Display}…";
+            StartedAt = DateTimeOffset.Now;
+            PreviousReport = null;
+            Finished = null;
+            IsChained = false;
+            _earlyStop = null;
+            _suggestions.Clear();
+            _reports.Clear();
+            _results.Clear();
+            _cts = new CancellationTokenSource();
+            runToken = _cts.Token;
+        }
+        RaiseChanged();
+        _ = Task.Run(() => RunLoadAsync(target, server, options, args, scenario, runToken));
+        return true;
+    }
+
+    private async Task RunLoadAsync(TestTarget target, Codebase server, RunOptions options, LoadArgs args, LoadScenario scenario, CancellationToken token)
+    {
+        var entry = servers.FindDevice(target);
+        var reserved = false;
+        RunReport? report = null;
+        try
+        {
+            // The sidebar's client for this device is released first, as for every other test.
+            if (entry is not null)
+            {
+                await connections.BeginTestAsync(entry.Id);
+                reserved = true;
+            }
+            token.ThrowIfCancellationRequested();
+            var outcome = await LoadRun.ExecuteAsync(new LoadRunPlan(target, server, options, args, scenario, store),
+                warnings => AskGateAsync(warnings, token),
+                text => { lock (_gate) Status = text; RaiseChanged(); },
+                p => { LoadProgress = p; RaiseChanged(); },
+                token);
+            report = outcome.Report;
+            lock (_gate)
+            {
+                if (report is not null) _results.AddRange(report.Results);
+                if (outcome.Failure is { } failure)
+                {
+                    Status = failure;
+                    _results.Add(new CheckResult { Id = "Run.Open", Group = "Run", Member = target.Display, Outcome = Outcome.Error, Message = failure });
+                }
+                else if (outcome.StoppedAtGate) Status = "Stopped before the mount moved: nothing was run.";
+                else if (outcome.SaveError is { } saveError) Status = saveError;
+                else Status = report is { Cancelled: true } ? "Stopped; the findings so far are saved." : "Finished and saved.";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            lock (_gate) Status = "Stopped before the run began.";
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "Load run failed: {Error}", ex.Message);
+            lock (_gate)
+            {
+                Status = $"Couldn't run: {AscomError.Describe(ex)}";
+                _results.Add(new CheckResult { Id = "Run.Open", Group = "Run", Member = target.Display, Outcome = Outcome.Error, Message = Status });
+            }
+        }
+        finally
+        {
+            if (reserved && entry is not null) connections.EndTest(entry.Id);
+            lock (_gate)
+            {
+                LastReport = report;
+                IsRunning = false;
+                _cts?.Dispose();
+                _cts = null;
+            }
+            RaiseChanged();
+        }
     }
 
     public void Stop()

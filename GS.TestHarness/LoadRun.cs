@@ -19,12 +19,116 @@ using GS.TestHarness.Engine;
 
 namespace GS.TestHarness;
 
+/// <summary>What a Load run is to do: the server, the options, the scenario and where the report goes.</summary>
+internal sealed record LoadRunPlan(TestTarget Target, Codebase Server, RunOptions Options, LoadArgs Args, LoadScenario Scenario, ReportStore Store);
+
+/// <summary>How a Load run ended: its report (saved unless <see cref="SaveError"/>), or why it never began.</summary>
+internal sealed record LoadOutcome
+{
+    public RunReport? Report { get; init; }
+    public LoadRunResult? Result { get; init; }
+
+    /// <summary>Why the run couldn't be made (the connection, the engine); null when it ran.</summary>
+    public string? Failure { get; init; }
+
+    /// <summary><see cref="Failure"/> is the options' fault, not the server's.</summary>
+    public bool BadOptions { get; init; }
+
+    /// <summary>The pre-motion gate was answered Stop or Skip: nothing was run.</summary>
+    public bool StoppedAtGate { get; init; }
+
+    public string? SaveError { get; init; }
+}
+
 /// <summary>
-/// <c>--run Load</c>: opens the clients, asks the pre-motion gate, runs the scenario, saves the report (with a CSV of every call
-/// beside it) and says how it went. Exit code: 0 nothing wrong, 1 the harness was overloaded or calls failed or hung, 3 stopped.
+/// A Load run, from the first connection to the saved report. The command line (<see cref="RunAsync"/>) and the web page
+/// (through <c>RunService</c>) both make it, each asking the pre-motion gate its own way.
 /// </summary>
 internal static class LoadRun
 {
+    /// <summary>
+    /// Connects one client (who the device is, and the pre-motion gate), runs the scenario, builds the report and saves it
+    /// with a CSV of every call beside it.
+    /// </summary>
+    public static async Task<LoadOutcome> ExecuteAsync(LoadRunPlan plan, Func<IReadOnlyList<string>, Task<GateDecision>> askGate,
+        Action<string>? status, Action<LoadProgress>? progress, CancellationToken token)
+    {
+        var (target, server, options, args, scenario, store) = plan;
+        var callTimeout = TimeSpan.FromSeconds(options.CallTimeoutSeconds);
+        var length = args.Minutes is { } m ? TimeSpan.FromMinutes(m) : scenario.Length;
+        var slots = server == Codebase.GSMounts ? args.Slots ?? [.. scenario.Slots] : [];
+
+        // One short connection first: who the device says it is, and the pre-motion gate, before any load client exists.
+        DeviceIdentity identity;
+        ITimedTelescopeSession? probe = null;
+        status?.Invoke($"Connecting to {target.Display}…");
+        try
+        {
+            probe = await OpenAsync(target, callTimeout);
+            await probe.ConnectClientAsync(callTimeout);
+            identity = await ReadIdentityAsync(probe, callTimeout);
+            if (scenario.Needs.Motion && options.AllowMotion && options.SafetyWarnings)
+            {
+                var ctx = new CheckContext(probe, target, options, SourceLocator.None, _ => { }, token);
+                var warnings = await MotionGate.EvaluateAsync(ctx, unattended: true, requireReads: true);
+                if (warnings.Count > 0 && await askGate(warnings) != GateDecision.Proceed)
+                    return new LoadOutcome { StoppedAtGate = true };
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return new LoadOutcome { StoppedAtGate = true };
+        }
+        catch (Exception ex)
+        {
+            return new LoadOutcome { Failure = $"Couldn't connect to {target.Display}: {AscomError.Describe(ex)}" };
+        }
+        finally
+        {
+            if (probe is not null)
+                try { await probe.ReleaseAsync(callTimeout); }
+                catch (Exception) { /* the run's own clients are released and reported below; this one only read the identity */ }
+        }
+
+        var id = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6];
+        var csvPath = Path.Combine(store.Folder, id + ".csv");
+        var engine = new LoadEngine(scenario,
+            new LoadRunOptions
+            {
+                Length = length, ClientScale = args.Clients ?? 1, AllowMotion = options.AllowMotion, CallTimeout = callTimeout, CsvPath = csvPath,
+                OnProgress = progress
+            },
+            (_, number) => OpenAsync(slots.Count > 1 ? target with { ProgId = $"ASCOM.GS.Mounts.Telescope{slots[(number - 1) % slots.Count]}" } : target, callTimeout));
+        if (engine.Problem() is { } problem) return new LoadOutcome { Failure = problem, BadOptions = true };
+
+        var started = DateTimeOffset.Now;
+        status?.Invoke($"Running {scenario.Id} {scenario.Name}…");
+        LoadRunResult result;
+        try
+        {
+            result = await engine.RunAsync(token);
+        }
+        catch (Exception ex)
+        {
+            return new LoadOutcome { Failure = $"The Load test couldn't run: {AscomError.Describe(ex)}" };
+        }
+
+        var report = LoadReportBuilder.Build(id, target, options, identity, started, scenario, result);
+        try
+        {
+            await store.SaveAsync(report);
+            return new LoadOutcome { Report = report, Result = result };
+        }
+        catch (Exception ex)
+        {
+            return new LoadOutcome { Report = report, Result = result, SaveError = $"The report couldn't be saved to {store.Folder}: {ex.Message}" };
+        }
+    }
+
+    /// <summary>
+    /// <c>--run Load</c>: runs the scenario and says how it went. Exit code: 0 nothing wrong, 1 the harness was overloaded or calls
+    /// failed or hung, 2 the options can't be used, 3 stopped.
+    /// </summary>
     public static async Task<int> RunAsync(TestTarget target, Codebase server, RunOptions options, LoadArgs args, LoadScenario scenario,
         ReportStore store, string? markdownPath, GateDecision gatePolicy)
     {
@@ -40,9 +144,7 @@ internal static class LoadRun
             return 2;
         }
 
-        var callTimeout = TimeSpan.FromSeconds(options.CallTimeoutSeconds);
         var length = args.Minutes is { } m ? TimeSpan.FromMinutes(m) : scenario.Length;
-        var slots = server == Codebase.GSMounts ? args.Slots ?? [.. scenario.Slots] : [];
         Console.WriteLine($"Load test {scenario.Id} {scenario.Name} on {target.Display}: {length.TotalMinutes:0.##} minutes, motion {(options.AllowMotion ? "on" : "off")}.");
 
         using var cts = new CancellationTokenSource();
@@ -54,101 +156,45 @@ internal static class LoadRun
             cts.Cancel();
         };
         Console.CancelKeyPress += onCancel;
+        var lastMinute = 0;
         try
         {
-            // One short connection first: who the device says it is, and the pre-motion gate, before any load client exists.
-            DeviceIdentity identity;
-            ITimedTelescopeSession? probe = null;
-            try
-            {
-                probe = await OpenAsync(target, callTimeout);
-                await probe.ConnectClientAsync(callTimeout);
-                identity = await ReadIdentityAsync(probe, callTimeout);
-                if (scenario.Needs.Motion && options.AllowMotion && options.SafetyWarnings)
+            var outcome = await ExecuteAsync(new LoadRunPlan(target, server, options, args, scenario, store),
+                warnings => Task.FromResult(Cli.GateAnswer(warnings, gatePolicy)), null,
+                p =>
                 {
-                    var ctx = new CheckContext(probe, target, options, SourceLocator.None, _ => { }, cts.Token);
-                    var warnings = await MotionGate.EvaluateAsync(ctx, unattended: true, requireReads: true);
-                    if (warnings.Count > 0 && Cli.GateAnswer(warnings, gatePolicy) != GateDecision.Proceed)
-                    {
-                        Console.Error.WriteLine("Stopped before the mount moved: nothing was run.");
-                        return 3;
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Console.Error.WriteLine($"Couldn't connect to {target.Display}: {AscomError.Describe(ex)}");
-                return 1;
-            }
-            finally
-            {
-                if (probe is not null)
-                    try { await probe.ReleaseAsync(callTimeout); }
-                    catch (Exception ex) { Console.Error.WriteLine($"The first connection couldn't be released: {AscomError.Describe(ex)}."); }
-            }
+                    // A line a minute, so a long run shows it is alive.
+                    var minute = (int)p.Elapsed.TotalMinutes;
+                    if (minute > lastMinute) { lastMinute = minute; Console.WriteLine($"  {minute} of {p.Length.TotalMinutes:0.##} minutes…"); }
+                }, cts.Token);
 
-            var id = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6];
-            var csvPath = Path.Combine(store.Folder, id + ".csv");
-            var engine = new LoadEngine(scenario,
-                new LoadRunOptions
-                {
-                    Length = length, ClientScale = args.Clients ?? 1, AllowMotion = options.AllowMotion, CallTimeout = callTimeout, CsvPath = csvPath
-                },
-                (_, number) => OpenAsync(slots.Count > 1 ? target with { ProgId = $"ASCOM.GS.Mounts.Telescope{slots[(number - 1) % slots.Count]}" } : target, callTimeout));
-            if (engine.Problem() is { } problem)
+            if (outcome.StoppedAtGate)
             {
-                Console.Error.WriteLine($"--run Load: {problem}");
-                return 2;
+                Console.Error.WriteLine("Stopped before the mount moved: nothing was run.");
+                return 3;
             }
-
-            var started = DateTimeOffset.Now;
-            using var heartbeat = new CancellationTokenSource();
-            _ = Task.Run(async () =>
+            if (outcome.Failure is { } failure)
             {
-                try
-                {
-                    while (true)
-                    {
-                        await Task.Delay(TimeSpan.FromMinutes(1), heartbeat.Token);
-                        Console.WriteLine($"  {(DateTimeOffset.Now - started).TotalMinutes:0} of {length.TotalMinutes:0.##} minutes…");
-                    }
-                }
-                catch (OperationCanceledException) { }
-            });
-            LoadRunResult result;
-            try
-            {
-                result = await engine.RunAsync(cts.Token);
+                Console.Error.WriteLine(outcome.BadOptions ? $"--run Load: {failure}" : failure);
+                return outcome.BadOptions ? 2 : 1;
             }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"The Load test couldn't run: {AscomError.Describe(ex)}");
-                return 1;
-            }
-            finally
-            {
-                heartbeat.Cancel();
-            }
-
-            var report = LoadReportBuilder.Build(id, target, options, identity, started, scenario, result);
-            var saved = true;
-            try { await store.SaveAsync(report); }
-            catch (Exception ex)
-            {
-                saved = false;
-                Console.Error.WriteLine($"The report couldn't be saved to {store.Folder}: {ex.Message}");
-            }
+            var report = outcome.Report!;
+            var result = outcome.Result!;
             if (markdownPath is { } md) await File.WriteAllTextAsync(md, ReportStore.ToMarkdown(report));
 
             Console.WriteLine();
-            foreach (var m2 in result.Members.Values.OrderBy(x => x.Member, StringComparer.Ordinal))
-                Console.WriteLine($"  {m2.Member,-26} {m2.Calls,8:N0} calls, service p99 {m2.Service.Percentile(99):0.0#} ms (max {m2.Service.MaxMs:0.0#}), errors {m2.Errors:N0}");
+            foreach (var member in result.Members.Values.OrderBy(x => x.Member, StringComparer.Ordinal))
+                Console.WriteLine($"  {member.Member,-26} {member.Calls,8:N0} calls, service p99 {member.Service.Percentile(99):0.0#} ms (max {member.Service.MaxMs:0.0#}), errors {member.Errors:N0}");
             foreach (var n in result.Notes) Console.WriteLine($"  note: {n}");
             if (result.HarnessOverloaded) Console.Error.WriteLine($"Harness overloaded: {result.OverloadReason}");
             Console.WriteLine($"{report.Label}: {report.Count(Outcome.Fail)} failed, {report.Count(Outcome.Error)} errors, {report.Count(Outcome.Pass)} passed.");
-            if (!saved) return 1;
+            if (outcome.SaveError is { } saveError)
+            {
+                Console.Error.WriteLine(saveError);
+                return 1;
+            }
             Console.WriteLine($"Report {report.Reference}: {Path.Combine(store.Folder, report.Id + ".json")}");
-            if (result.CsvRows > 0) Console.WriteLine($"Every call: {csvPath}");
+            if (result.CsvRows > 0) Console.WriteLine($"Every call: {result.CsvPath}");
             if (result.Cancelled)
             {
                 Console.Error.WriteLine("The run was stopped before it finished.");

@@ -111,6 +111,12 @@ app.MapGet("/download/{id}.csv", async (string id, ReportStore store) =>
     await TryLoadAsync(store, id) is { } report
         ? Results.File(ReportCsv.Report(report), "text/csv; charset=utf-8", $"{report.Reference}_{ReportCsv.FileName(report.Label)}.csv")
         : Results.NotFound());
+// A Load run's CSV of every timed call, as saved beside its report.
+app.MapGet("/download/calls/{id}.csv", async (string id, ReportStore store) =>
+    await TryLoadAsync(store, id) is { Load.CsvFile: { } file } report
+        && Path.GetFileName(file) == file && File.Exists(Path.Combine(store.Folder, file))
+        ? Results.File(Path.Combine(store.Folder, file), "text/csv; charset=utf-8", $"{report.Reference}_calls.csv")
+        : Results.NotFound());
 app.MapGet("/download/{id}.json", async (string id, ReportStore store) =>
     await TryLoadAsync(store, id) is { } report
         ? Results.File(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(report, ReportStore.Json), "application/json", $"{id}.json")

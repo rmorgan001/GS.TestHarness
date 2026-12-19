@@ -28,6 +28,9 @@ public enum RunPageTab
     /// <summary>Following up a ConformU log.</summary>
     ConformU,
 
+    /// <summary>The Load test: a scenario's clients timed against the server.</summary>
+    Load,
+
     /// <summary>What a run may do, and how long it waits.</summary>
     Options,
 
@@ -79,12 +82,45 @@ public sealed class RunPageState
     public static bool IsConformUPage(string relativePath)
         => relativePath.StartsWith(ConformUPrefix, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Where the Load test's own pages live: load/reports.</summary>
+    public const string LoadPrefix = "load/";
+
+    /// <summary>Whether the page at this base-relative address is one of the Load test's own.</summary>
+    public static bool IsLoadPage(string relativePath)
+        => relativePath.StartsWith(LoadPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Which test's page the address is: the Load test's, the ConformU Debug Log Test's, or else the conformance check's.</summary>
+    public static TestKind KindOfPage(string relativePath)
+        => IsLoadPage(relativePath) ? TestKind.Load : IsConformUPage(relativePath) ? TestKind.ConformU : TestKind.Conformance;
+
+    /// <summary>The top tab a test's pages are under.</summary>
+    public static RunPageTab TabOf(TestKind kind)
+        => kind switch { TestKind.Load => RunPageTab.Load, TestKind.ConformU => RunPageTab.ConformU, _ => RunPageTab.Conformance };
+
+    /// <summary>The runs a test's own pages show.</summary>
+    public static List<RunReport> Shown(IEnumerable<RunReport> runs, TestKind kind)
+        => [.. runs.Where(r => r.Kind == kind)];
+
+    // The Load panel's choices, kept for the browser tab's session like the ConformU log.
+
+    /// <summary>The scenario picked on the Load tab (its file name without .json), or null for the first.</summary>
+    public string? LoadScenario { get; set; }
+
+    /// <summary>Overrides the scenario's length, in minutes (null: its own).</summary>
+    public int? LoadMinutes { get; set; }
+
+    /// <summary>Scales the scenario's client counts.</summary>
+    public int LoadClients { get; set; } = 1;
+
+    /// <summary>GS.Mounts slots to load, such as "1,2,3" (blank: the scenario's).</summary>
+    public string LoadSlots { get; set; } = "";
+
     /// <summary>
     /// The runs Reports and Recommendations show: each test's own. Under the ConformU Debug Log Test only ConformU
     /// runs (the ones that followed up a log); under the ASCOM Conformance Check only its runs.
     /// </summary>
     public static List<RunReport> Shown(IEnumerable<RunReport> runs, bool conformU)
-        => [.. runs.Where(r => IsConformU(r) == conformU)];
+        => Shown(runs, conformU ? TestKind.ConformU : TestKind.Conformance);
 
     /// <summary>A ConformU Debug Log Test run (it followed up a ConformU log), not a full ASCOM Conformance Check.</summary>
     public static bool IsConformU(RunReport r) => r.ConformULog is not null;

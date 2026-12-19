@@ -46,6 +46,15 @@ public sealed record LoadRunOptions
 
     /// <summary>Seeds the pulse lengths and slew targets, so a run repeats.</summary>
     public int Seed { get; init; } = 1;
+
+    /// <summary>Told about twice a second while the run is going (on a pool thread).</summary>
+    public Action<LoadProgress>? OnProgress { get; init; }
+}
+
+/// <summary>How far a Load run has got: for a progress bar and a live count.</summary>
+public sealed record LoadProgress(TimeSpan Elapsed, TimeSpan Length, long Actions, long Errors, long LateActions)
+{
+    public double Fraction => Length <= TimeSpan.Zero ? 0 : Math.Clamp(Elapsed / Length, 0, 1);
 }
 
 /// <summary>Drops or stalls a client's connection mid-request. A session that can implements this (the Alpaca one will); others can't.</summary>
@@ -132,7 +141,23 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             end = start + (long)(length.TotalSeconds * Stopwatch.Frequency);
             var clock = Stopwatch.StartNew();
             go.Set();
+            using var finished = new CancellationTokenSource();
+            var ticker = options.OnProgress is null ? Task.CompletedTask : Task.Run(async () =>
+            {
+                try
+                {
+                    while (true)
+                    {
+                        await Task.Delay(500, finished.Token);
+                        options.OnProgress(new LoadProgress(clock.Elapsed, length, clients.Sum(c => Volatile.Read(ref c.Actions)),
+                            clients.Sum(c => Volatile.Read(ref c.Errors)), clients.Sum(c => Volatile.Read(ref c.LateActions))));
+                    }
+                }
+                catch (OperationCanceledException) { }
+            });
             await Task.Run(() => { foreach (var t in threads) t.Join(); }, CancellationToken.None);
+            finished.Cancel();
+            await ticker;
             result.Seconds = clock.Elapsed.TotalSeconds - 0.05;
             result.Cancelled = token.IsCancellationRequested;
             Collect(result, clients);
@@ -251,7 +276,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         public Dictionary<string, LoadPulseStats> Pulses { get; } = new(StringComparer.Ordinal);
         public LoadHistogram HarnessLate { get; } = new();
         public List<string> Notes { get; } = [];
-        public long Missed, Hung, Actions, LateActions;
+        public long Missed, Hung, Actions, LateActions, Errors;
         public Exception? Failure;
         public long PreviousEnd; // when this client's last action finished (Stopwatch ticks)
         public long StartTicks; // when the run began
@@ -389,6 +414,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
     {
         if (!c.Stats.TryGetValue(member, out var stats)) c.Stats[member] = stats = new LoadMemberStats { Member = member };
         stats.Errors++;
+        c.Errors++;
         var error = AscomError.Unwrap(timed.Error!);
         var kind = timed.TimedOut ? "Hung" : error.GetType().Name;
         if (timed.TimedOut) { stats.Hung++; c.Hung++; }

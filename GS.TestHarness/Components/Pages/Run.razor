@@ -102,6 +102,7 @@
 else
 {
     var conformU = State.Tab == RunPageTab.ConformU;
+    var load = State.Tab == RunPageTab.Load;
     <div class="grid">
         @* The drop handlers sit on the card itself so a fast drop can't miss them; dragleave isn't used (it fires
            when moving over child elements). *@
@@ -156,6 +157,11 @@ else
                                 <button class="btn primary" disabled="@(!ready || _starting)"
                                         title="@(!ready ? "Drop a ConformU log with problems first" : $"Check {log!.Areas.Count} problem areas on {server.Name}")"
                                         @onclick="StartConformU"><Icon Kind="Play" Size="18" /> @(_starting ? "Checking the mount…" : "Start run")</button>
+                            }
+                            else if (load)
+                            {
+                                <button class="btn primary" disabled="@(_starting || _scenarios.Count == 0)" title="@($"Load test {server.Name}")"
+                                        @onclick="StartLoad"><Icon Kind="Play" Size="18" /> @(_starting ? "Checking the mount…" : "Start run")</button>
                             }
                             else
                             {
@@ -231,6 +237,64 @@ else
                 <div class="drop-zone"><span>Test @Bench.Dragging!.Name</span></div>
             }
         </section>
+
+        @if (load)
+        {
+            @* The Load test: which scenario, how long, how many clients. *@
+            <section class="card load-panel">
+                <h2>Load</h2>
+                @if (_scenarios.Count == 0)
+                {
+                    <p class="conformu-error">No scenario files found. Built-in ones are in <span class="mono">@_loadFiles.BuiltInFolder</span>;
+                        your own go in <span class="mono">@_loadFiles.UserFolder</span>.</p>
+                }
+                else
+                {
+                    <label class="mount-field" title="A scenario says which clients call which members, how often, and what happens during the run.">
+                        <span>Scenario</span>
+                        <select @bind="_scenario" @bind:after="PickScenario" disabled="@Runs.IsRunning">
+                            @foreach (var f in _scenarios)
+                            {
+                                <option value="@f.Name">@(f.Name[..^5])@(f.Origin == LoadFileOrigin.User ? " (your copy)" : "")</option>
+                            }
+                        </select>
+                    </label>
+                    @if (_picked is { } picked)
+                    {
+                        <p class="muted small">@picked.Id @picked.Name: @picked.Minutes.ToString("0.##") minutes, @picked.Clients.Count client group@(picked.Clients.Count == 1 ? "" : "s"),
+                            @picked.Events.Count event@(picked.Events.Count == 1 ? "" : "s").
+                            @(picked.Needs.Motion ? "Moves the mount (turn on Move the mount under Options). " : "")
+                            @(picked.Needs.Mount == "real" ? "Needs a real mount." : "Runs against a simulator.")</p>
+                    }
+                    else if (_pickedProblems.Count > 0)
+                    {
+                        <ul class="conformu-error">@foreach (var p in _pickedProblems) { <li>@p</li> }</ul>
+                    }
+                    <div class="timeout-fields">
+                        <label class="mount-field" title="Overrides the scenario's own length. Blank: the scenario's.">
+                            <span>Minutes</span>
+                            <input type="number" min="1" class="narrow-input" placeholder="@(_picked?.Minutes.ToString("0.##"))" @bind="_minutes" @bind:after="SaveLoadChoices" disabled="@Runs.IsRunning" />
+                        </label>
+                        <label class="mount-field" title="Multiplies each client group's count.">
+                            <span>Clients ×</span>
+                            <input type="number" min="1" max="100" class="narrow-input" @bind="_clients" @bind:after="SaveLoadChoices" disabled="@Runs.IsRunning" />
+                        </label>
+                        @if (server?.Target.Codebase == Codebase.GSMounts)
+                        {
+                            <label class="mount-field" title="GS.Mounts slots to load (ASCOM.GS.Mounts.TelescopeN), such as 1,2,3. Blank: the scenario's.">
+                                <span>Slots</span>
+                                <input type="text" class="narrow-input" placeholder="@(_picked is null ? "" : string.Join(",", _picked.Slots))" @bind="_slots" @bind:after="SaveLoadChoices" disabled="@Runs.IsRunning" />
+                            </label>
+                        }
+                    </div>
+                    <p class="muted small">CPU, disk and network load generators, and the mount emulator, come in a later step.</p>
+                    @if (_loadError is { } loadError)
+                    {
+                        <p class="conformu-error">@loadError</p>
+                    }
+                }
+            </section>
+        }
 
         @if (conformU)
         {
@@ -356,9 +420,9 @@ else
    on the tab of the test that made it (a ConformU run under ConformU Debug Log Test, a full check under ASCOM
    Conformance Check), never under Options. *@
 @{
-    var runsHere = State.Tab == (Runs.ConformU is null ? RunPageTab.Conformance : RunPageTab.ConformU);
+    var runsHere = State.Tab == RunPageState.TabOf(Runs.Kind);
     // The tiers (where the run is in them, the next one, the re-run buttons) are part of the run bar; the card below it is the report.
-    var showTiers = runsHere && Runs.Target is not null && (Runs.IsRunning || Runs.Results.Count > 0);
+    var showTiers = runsHere && Runs.Kind != TestKind.Load && Runs.Target is not null && (Runs.IsRunning || Runs.Results.Count > 0);
     // Where the run is in the tiers: tier 1 always first, each deeper tier offered only for what the one below found.
     var tier = Runs.Options?.Tier ?? 1;
     var outlook = showTiers && !Runs.IsRunning ? RunOutlook() : null;
@@ -391,7 +455,16 @@ else
         <button class="btn stop" @onclick="Runs.Stop"><Icon Kind="Stop" Size="18" /> Stop</button>
     }
     <div class="progress-wrap">
-        @if (Runs.IsRunning && Runs.Progress is { } p)
+        @if (Runs.IsRunning && Runs.Kind == TestKind.Load)
+        {
+            @* A Load run reports its elapsed time, not groups. *@
+            <div class="progress"><div style="width:@((Runs.LoadProgress?.Fraction ?? 0) * 100)%"></div></div>
+            @if (Runs.LoadProgress is { } lp)
+            {
+                <span class="muted small">@lp.Actions.ToString("N0") actions@(lp.Errors > 0 ? $", {lp.Errors:N0} errors" : "")@(lp.LateActions > 0 ? $", {lp.LateActions:N0} late" : "")</span>
+            }
+        }
+        else if (Runs.IsRunning && Runs.Progress is { } p)
         {
             <div class="progress"><div style="width:@(100.0 * p.GroupIndex / Math.Max(1, p.GroupCount))%"></div></div>
         }
@@ -400,7 +473,7 @@ else
     @if (!runsHere)
     {
         @* Running from the other test's tab, or Options: say where its findings are. *@
-        <span class="muted small">Findings on the @(Runs.ConformU is null ? "ASCOM Conformance Check" : "ConformU Debug Log Test") tab.</span>
+        <span class="muted small">Findings on the @(Runs.Kind switch { TestKind.Load => "Load Test", TestKind.ConformU => "ConformU Debug Log Test", _ => "ASCOM Conformance Check" }) tab.</span>
     }
     @if (showTiers)
     {
@@ -461,6 +534,27 @@ else
 </div>
 }
 
+@if (runsHere && Runs.Kind == TestKind.Load && !Runs.IsRunning && Runs.Target is { } lt && (Runs.LastReport is not null || Runs.Results.Count > 0))
+{
+    <section class="card">
+        <div class="report-head">
+            <h2>Report: <span class="report-target">@lt.Display</span></h2>
+            @if (Runs.LastReport is { } doneLoad)
+            {
+                <span class="report-actions">
+                    <a class="btn" href="reports/@doneLoad.Id"><Icon Kind="FileDocument" Size="16" /> Open report @doneLoad.Reference</a>
+                    <a class="btn" href="download/@(doneLoad.Id).md" download><Icon Kind="Download" Size="16" /> Markdown</a>
+                </span>
+            }
+        </div>
+        @if (Runs.LastReport?.Load is { } loadSummary)
+        {
+            <LoadSummaryView Summary="loadSummary" />
+        }
+        <ResultsTable Results="Runs.Results" Empty="No findings." Limit="Runs.ScoreLimit" Adjusted="Runs.AdjustedCount" />
+    </section>
+}
+
 @if (showTiers && Runs.Target is { } t)
 {
     <section class="card">
@@ -488,6 +582,8 @@ else
     private Hemisphere _hemisphere = Hemisphere.Unknown;
     private bool _over;
 
+    protected override async Task OnInitializedAsync() => await LoadScenariosAsync();
+
     protected override void OnInitialized()
     {
         var options = Saved.Load().Options;
@@ -501,6 +597,7 @@ else
         _mount = options.Mount;
         _hemisphere = options.SiteHemisphere;
         RecallSettings();
+        _loadFiles = LoadFiles.For(Store);
         Runs.Changed += OnChanged;
         MaybeShowGate(); // a run already waiting for an answer when the page opens
         Bench.Changed += OnBenchChanged;
@@ -673,6 +770,84 @@ else
         if (!await ConfirmStartAsync("Safety Warning!", server.RunTarget, options) || Runs.IsRunning) return;
         Saved.SaveOptions(options);
         Runs.Start(server.RunTarget, options, chain: true);
+    }
+
+    // ---------- Load test ----------
+
+    private LoadFiles _loadFiles = null!;
+    private IReadOnlyList<LoadFile> _scenarios = [];
+    private string? _scenario;
+    private int? _minutes;
+    private int _clients = 1;
+    private string _slots = "";
+    private LoadScenario? _picked;
+    private IReadOnlyList<string> _pickedProblems = [];
+    private string? _loadError;
+
+    /// <summary>Finds the scenario files and reads the one picked before (or the first).</summary>
+    private async Task LoadScenariosAsync()
+    {
+        _loadFiles = LoadFiles.For(Store);
+        _scenarios = [.. _loadFiles.List()];
+        _scenario = _scenarios.Any(f => f.Name == State.LoadScenario) ? State.LoadScenario : _scenarios.FirstOrDefault()?.Name;
+        (_minutes, _clients, _slots) = (State.LoadMinutes, Math.Max(1, State.LoadClients), State.LoadSlots);
+        await PickScenarioAsync();
+    }
+
+    private void PickScenario() => _ = InvokeAsync(async () => { await PickScenarioAsync(); StateHasChanged(); });
+
+    private async Task PickScenarioAsync()
+    {
+        State.LoadScenario = _scenario;
+        _loadError = null;
+        (_picked, _pickedProblems) = (null, []);
+        if (_scenario is null || _loadFiles.Find(_scenario) is not { } file) return;
+        (_picked, _pickedProblems) = await LoadScenarios.LoadAsync(file.Path);
+    }
+
+    private void SaveLoadChoices()
+    {
+        State.LoadMinutes = _minutes;
+        State.LoadClients = Math.Max(1, _clients);
+        State.LoadSlots = _slots;
+    }
+
+    /// <summary>Checks the choices as the command line does, then runs the scenario through the same safety dialog as the other tests.</summary>
+    private async Task StartLoad()
+    {
+        if (Bench.Selected is not { } server || Runs.IsRunning) return;
+        _loadError = null;
+        if (_picked is not { } scenario)
+        {
+            _loadError = _pickedProblems.Count > 0 ? "The scenario file can't be run: " + string.Join(" ", _pickedProblems) : "Pick a scenario.";
+            return;
+        }
+        var options = CurrentOptions();
+        var codebase = server.Target.Codebase;
+        List<int>? slots = null;
+        if (!string.IsNullOrWhiteSpace(_slots))
+        {
+            slots = [];
+            foreach (var part in _slots.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (!int.TryParse(part, out var n) || n is < 1 or > LoadCli.MaxSlot)
+                {
+                    _loadError = $"Slots are numbers from 1 to {LoadCli.MaxSlot}, such as 1,2,3.";
+                    return;
+                }
+                if (!slots.Contains(n)) slots.Add(n);
+            }
+        }
+        var args = new LoadArgs { Scenario = scenario.Id, Minutes = _minutes, Clients = Math.Max(1, _clients), Slots = slots };
+        if (_minutes is <= 0) { _loadError = "Minutes must be a whole number more than 0."; return; }
+        if ((LoadCli.Check(args, codebase, options.Mount) ?? LoadCli.CheckScenario(scenario, options.AllowMotion, options.Mount)) is { } problem)
+        {
+            _loadError = problem;
+            return;
+        }
+        if (!await ConfirmStartAsync("Safety Warning!", server.RunTarget, options) || Runs.IsRunning) return;
+        Saved.SaveOptions(options);
+        if (!Runs.StartLoad(server.RunTarget, codebase, options, args, scenario)) _loadError = "A run is already under way.";
     }
 
     // ---------- ConformU log ----------

@@ -1,0 +1,85 @@
+﻿@* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published
+    by the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *@
+
+@* What a Load run measured, member by member: service time (inside the call) and delay (how late each call began). *@
+
+<h2>Load: @Summary.ScenarioId <span class="muted">@Summary.ScenarioName</span></h2>
+<p class="muted small">@Summary.Clients connections, @Summary.Actions.ToString("N0") timed actions over @F(Summary.Seconds) s.
+    Times are in milliseconds, measured by the client from inside the call. Delay is how late a call began against when it was due.</p>
+@if (Summary.HarnessOverloaded)
+{
+    <p class="conformu-error"><b>Harness overloaded.</b> @Summary.OverloadReason</p>
+}
+<table class="results">
+    <thead>
+        <tr><th>Member</th><th class="num">Calls</th><th class="num">Errors</th><th class="num">Hung</th>
+            <th class="num">Service p50</th><th class="num">p95</th><th class="num">p99</th><th class="num">max</th>
+            <th class="num">Delay p50</th><th class="num">p95</th><th class="num">p99</th><th class="num">max</th></tr>
+    </thead>
+    <tbody>
+        @foreach (var m in Summary.Members)
+        {
+            <tr>
+                <td class="mono">@m.Member</td>
+                <td class="num">@m.Calls.ToString("N0")</td>
+                <td class="num"><span class="count @(m.Errors > 0 ? "fail" : null)">@m.Errors.ToString("N0")</span></td>
+                <td class="num"><span class="count @(m.Hung > 0 ? "fail" : null)">@m.Hung.ToString("N0")</span></td>
+                <td class="num">@F(m.ServiceP50)</td><td class="num">@F(m.ServiceP95)</td><td class="num">@F(m.ServiceP99)</td><td class="num">@F(m.ServiceMax)</td>
+                <td class="num">@F(m.DelayP50)</td><td class="num">@F(m.DelayP95)</td><td class="num">@F(m.DelayP99)</td><td class="num">@F(m.DelayMax)</td>
+            </tr>
+        }
+    </tbody>
+</table>
+@if (Summary.Pulses.Count > 0)
+{
+    <p class="muted small">Pulse lengths as the client saw them (IsPulseGuiding polled every 10 ms, so for information only); error is from the length asked for.</p>
+    <table class="results">
+        <thead><tr><th>Axis</th><th class="num">Pulses</th><th class="num">Error p95</th><th class="num">Error max</th></tr></thead>
+        <tbody>
+            @foreach (var p in Summary.Pulses)
+            {
+                <tr><td class="mono">@p.Axis</td><td class="num">@p.Pulses.ToString("N0")</td><td class="num">@F(p.ErrorP95)</td><td class="num">@F(p.ErrorMax)</td></tr>
+            }
+        </tbody>
+    </table>
+}
+@if (Summary.MissedTicks.Count > 0)
+{
+    <p class="muted small">Scheduled calls given up on after a client fell behind: @string.Join(", ", Summary.MissedTicks.Select(k => $"{k.Key} {k.Value:N0}")).</p>
+}
+<p class="muted small">The harness's own lateness: p99 @F(Summary.HarnessLateP99) ms, worst @F(Summary.HarnessLateMax) ms.</p>
+@if (Summary.ErrorKinds.Count > 0)
+{
+    <h3>Errors</h3>
+    <ul class="small">
+        @foreach (var k in Summary.ErrorKinds)
+        {
+            <li><span class="mono">@k.Member</span>: @k.Kind ×@k.Count: @k.FirstMessage</li>
+        }
+    </ul>
+}
+@if (Summary.Notes.Count > 0)
+{
+    <ul class="small muted">
+        @foreach (var n in Summary.Notes) { <li>@n</li> }
+    </ul>
+}
+
+@code {
+    [Parameter, EditorRequired] public LoadSummary Summary { get; set; } = null!;
+
+    private static string F(double v) => v.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture);
+}

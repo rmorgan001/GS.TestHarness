@@ -108,6 +108,7 @@
     [
         (RunPageTab.Conformance, "ASCOM Conformance Check", "ListChecks"),
         (RunPageTab.ConformU, "ConformU Debug Log Test", "FileDocument"),
+        (RunPageTab.Load, "Load Test", "Heart"),
         (RunPageTab.Options, "Options", "Pencil"),
         (RunPageTab.Weights, "Weights", "Compare")
     ];
@@ -121,7 +122,9 @@
         ConformUReports = (RunPageState.ConformUPrefix + "reports", "Reports", "FileDocument"),
         ConformURecommendations = (RunPageState.ConformUPrefix + "recommendations", "Reviews", "Lightbulb"),
         ConformUAiSummary = (RunPageState.ConformUPrefix + "ai-summary", "Summary", "Lightbulb"),
-        ConformUSuggested = (RunPageState.ConformUPrefix + "suggested-tests", "Suggested Tests", "ListChecks");
+        ConformUSuggested = (RunPageState.ConformUPrefix + "suggested-tests", "Suggested Tests", "ListChecks"),
+        // The Load test's own list. Its reviews and summary come with the pass evaluation (step 2).
+        LoadReports = (RunPageState.LoadPrefix + "reports", "Reports", "FileDocument");
 
     /// <summary>
     /// The pages under each top tab. Each test has its own Reports, Reviews and Summary, which show only its runs: the
@@ -131,6 +134,7 @@
     {
         RunPageTab.Conformance => [Run, Reports, Recommendations, AiSummary, Suggested],
         RunPageTab.ConformU => [Run, ConformUReports, ConformURecommendations, ConformUAiSummary, ConformUSuggested],
+        RunPageTab.Load => [Run, LoadReports],
         _ => []
     };
 
@@ -151,7 +155,8 @@
         => OnRunPage ? State.Tab
             : PathNow.Equals("test-weights", StringComparison.OrdinalIgnoreCase) ? RunPageTab.Weights
             : RunPageState.IsConformUPage(PathNow) ? RunPageTab.ConformU
-            : OnReportPage && State.Tab == RunPageTab.ConformU ? RunPageTab.ConformU
+            : RunPageState.IsLoadPage(PathNow) ? RunPageTab.Load
+            : OnReportPage && State.Tab is RunPageTab.ConformU or RunPageTab.Load ? State.Tab
             : RunPageTab.Conformance;
 
     private void Show(RunPageTab tab)
