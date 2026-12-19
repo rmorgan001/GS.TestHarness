@@ -88,7 +88,7 @@ public sealed class LoadLimitsTests
     [Fact]
     public void Same_pc_means_a_com_driver_or_this_machine()
     {
-        Assert.True(LoadLimitSet.IsSamePc(new TestTarget { Codebase = Codebase.GSMounts, ProgId = "ASCOM.GS.Mounts.Telescope1" }));
+        Assert.True(LoadLimitSet.IsSamePc(new TestTarget { Codebase = Codebase.GSMounts, ProgId = "ASCOM.GS.Mount1.Telescope" }));
         Assert.True(LoadLimitSet.IsSamePc(new TestTarget { Codebase = Codebase.GreenSwampAlpaca, Host = "localhost" }));
         Assert.True(LoadLimitSet.IsSamePc(new TestTarget { Codebase = Codebase.GreenSwampAlpaca, Host = Environment.MachineName }));
         Assert.False(LoadLimitSet.IsSamePc(new TestTarget { Codebase = Codebase.GreenSwampAlpaca, Host = "192.168.1.50" }));

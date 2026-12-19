@@ -47,6 +47,11 @@ public sealed record LoadRunOptions
     /// <summary>Seeds the pulse lengths and slew targets, so a run repeats.</summary>
     public int Seed { get; init; } = 1;
 
+    /// <summary>Reads the server's own figures (the gs.* actions) at the start, every <see cref="ServerSampleInterval"/> and at the end; null for the client side only.</summary>
+    public IServerFigureSource? ServerFigures { get; init; }
+
+    public TimeSpan ServerSampleInterval { get; init; } = TimeSpan.FromMinutes(1);
+
     /// <summary>Told about twice a second while the run is going (on a pool thread).</summary>
     public Action<LoadProgress>? OnProgress { get; init; }
 }
@@ -115,6 +120,12 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             try { startTracking = (await control.RunAsync(t => t.Tracking, options.CallTimeout), true); }
             catch (Exception ex) when (ex is not OperationCanceledException) { result.Notes.Add($"Tracking couldn't be read at the start ({ex.GetType().Name}), so it won't be put back."); }
 
+            if (options.ServerFigures is { } figures)
+            {
+                try { await figures.BeginAsync(control, options.CallTimeout); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { result.Notes.Add($"The server's figures couldn't be started: {AscomError.Describe(ex)}."); }
+            }
+
             var number = 1; // each connection's own number (0 is the control client's)
             foreach (var spec in scenario.Clients)
                 for (var i = 0; i < spec.Count * options.ClientScale; i++)
@@ -155,9 +166,33 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                 }
                 catch (OperationCanceledException) { }
             });
+            // The server's figures are read through the control client, every interval, while the others run.
+            var sampler = options.ServerFigures is null ? Task.CompletedTask : Task.Run(async () =>
+            {
+                try
+                {
+                    while (true)
+                    {
+                        await Task.Delay(options.ServerSampleInterval, finished.Token);
+                        await options.ServerFigures.SampleAsync(control, options.CallTimeout, clock.Elapsed.TotalSeconds);
+                    }
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { result.Notes.Add($"Reading the server's figures stopped: {AscomError.Describe(ex)}."); }
+            });
             await Task.Run(() => { foreach (var t in threads) t.Join(); }, CancellationToken.None);
             finished.Cancel();
             await ticker;
+            await sampler;
+            if (options.ServerFigures is { } last)
+            {
+                try
+                {
+                    await last.SampleAsync(control, options.CallTimeout, clock.Elapsed.TotalSeconds);
+                    result.Server = last.Result();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { result.Notes.Add($"The server's figures couldn't be read at the end: {AscomError.Describe(ex)}."); }
+            }
             result.Seconds = clock.Elapsed.TotalSeconds - 0.05;
             result.Cancelled = token.IsCancellationRequested;
             Collect(result, clients);

@@ -96,13 +96,15 @@ internal static class LoadRun
 
         var id = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6];
         var csvPath = Path.Combine(store.Folder, id + ".csv");
+        using var api = ApiLinkFor(target);
         var engine = new LoadEngine(scenario,
             new LoadRunOptions
             {
                 Length = length, ClientScale = args.Clients ?? 1, AllowMotion = options.AllowMotion, CallTimeout = callTimeout, CsvPath = csvPath,
-                OnProgress = progress
+                OnProgress = progress,
+                ServerFigures = new ServerFigureReader(api is null ? null : api.ReadAsync), ServerSampleInterval = SampleInterval
             },
-            (_, number) => OpenAsync(slots.Count > 1 ? target with { ProgId = $"ASCOM.GS.Mounts.Telescope{slots[(number - 1) % slots.Count]}" } : target, callTimeout));
+            (_, number) => OpenAsync(slots.Count > 1 ? target with { ProgId = GsMountsNames.DriverFor(target.ProgId, slots[(number - 1) % slots.Count]) } : target, callTimeout));
         if (engine.Problem() is { } problem) return new LoadOutcome { Failure = problem, BadOptions = true };
 
         var started = DateTimeOffset.Now;
@@ -250,6 +252,33 @@ internal static class LoadRun
         finally
         {
             Console.CancelKeyPress -= onCancel;
+        }
+    }
+
+    /// <summary>How often the server's figures are read (a minute; the harness's own tests shorten it).</summary>
+    internal static TimeSpan SampleInterval { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>For the harness's own tests: reads link figures from this instead of GS.Mounts' mount API.</summary>
+    internal static Func<Task<LinkFigures?>>? ApiLinkOverride { get; set; }
+
+    private sealed class ApiLink(Func<Task<LinkFigures?>> read, IDisposable? owner) : IDisposable
+    {
+        public Task<LinkFigures?> ReadAsync() => read();
+        public void Dispose() => owner?.Dispose();
+    }
+
+    /// <summary>GS.Mounts' mount API for a GS.Mounts driver on this PC, for the link figures until its gs.* actions exist; null for any other server.</summary>
+    private static ApiLink? ApiLinkFor(TestTarget target)
+    {
+        if (ApiLinkOverride is { } over) return new ApiLink(over, null);
+        if (target.Kind != TargetKind.Com || !OperatingSystem.IsWindows() || GsMountsNames.ApiProgIds(target.ProgId) is not { Count: > 0 } ids) return null;
+        return Create(ids);
+
+        [SupportedOSPlatform("windows")]
+        static ApiLink? Create(IReadOnlyList<string> ids)
+        {
+            var link = new MountApiLink(ids);
+            return link.IsRegistered ? new ApiLink(link.ReadAsync, link) : null;
         }
     }
 

@@ -281,7 +281,7 @@ else
                         </label>
                         @if (server?.Target.Codebase == Codebase.GSMounts)
                         {
-                            <label class="mount-field" title="GS.Mounts slots to load (ASCOM.GS.Mounts.TelescopeN), such as 1,2,3. Blank: the scenario's.">
+                            <label class="mount-field" title="GS.Mounts slots to load (ASCOM.GS.MountN.Telescope), such as 1,2,3. Blank: the scenario's.">
                                 <span>Slots</span>
                                 <input type="text" class="narrow-input" placeholder="@(_picked is null ? "" : string.Join(",", _picked.Slots))" @bind="_slots" @bind:after="SaveLoadChoices" disabled="@Runs.IsRunning" />
                             </label>

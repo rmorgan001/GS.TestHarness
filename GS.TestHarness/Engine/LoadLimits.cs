@@ -47,6 +47,9 @@ public sealed record LoadLimit
 
     public string Unit { get; init; } = "ms";
 
+    /// <summary>For a limit on the server's figures: which one (pulseDispatchP99, pulseDispatchMax, pulseAccuracyP95, pulseAccuracyMax, processCpu, workingSetGrowth, health). One the harness doesn't read yet is shown as not measured.</summary>
+    public string? Figure { get; init; }
+
     /// <summary>The limit only applies when the client is on the server's own PC.</summary>
     public bool SamePc { get; init; }
 
@@ -98,7 +101,7 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
     }
 
     /// <summary>Judges a run: one row for every limit that applies to the scenario.</summary>
-    public List<LoadLimitRow> Evaluate(string scenarioId, IReadOnlyList<LoadMemberRow> members, bool clientOnServerPc)
+    public List<LoadLimitRow> Evaluate(string scenarioId, IReadOnlyList<LoadMemberRow> members, bool clientOnServerPc, ServerFigures? server = null, double runSeconds = 0)
     {
         var rows = new List<LoadLimitRow>();
         foreach (var l in Limits)
@@ -107,8 +110,20 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
             var limit = $"{(l.Percentile == 100 ? "max " : l.Percentile == 0 ? "" : "p" + l.Percentile + " ")}≤ {Fmt(l.Max)} {l.Unit}";
             if (l.Source != "client")
             {
-                rows.Add(new(l.Id, l.Title, limit, null, LoadLimitRow.NotMeasured,
-                    $"needs the {l.Source}'s figures, which the harness doesn't read yet"));
+                if (l.Figure is null || server is null || server.Source == "none")
+                {
+                    rows.Add(new(l.Id, l.Title, limit, null, LoadLimitRow.NotMeasured,
+                        l.Figure is null ? $"needs the {l.Source}'s figures, which the harness doesn't read yet" : "the server gave no figures of its own"));
+                    continue;
+                }
+                var figure = server.Resolve(l.Figure, runSeconds, l.Max);
+                if (figure.Value is not { } value)
+                {
+                    rows.Add(new(l.Id, l.Title, limit, null, LoadLimitRow.NotMeasured, figure.Why));
+                    continue;
+                }
+                rows.Add(new(l.Id, l.Title, limit, $"{Fmt(value)} {l.Unit}{(figure.Text is null ? "" : " (" + figure.Text + ")")}",
+                    figure.Fails || value > l.Max ? LoadLimitRow.Fail : LoadLimitRow.Pass));
                 continue;
             }
             if (l.SamePc && !clientOnServerPc)

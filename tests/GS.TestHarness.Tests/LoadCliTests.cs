@@ -42,7 +42,7 @@ public class LoadCliTests
     }
 
     [Theory]
-    [InlineData("--progid ASCOM.GS.Mounts.Telescope1", Codebase.GSMounts)]
+    [InlineData("--progid ASCOM.GS.Mount1.Telescope", Codebase.GSMounts)]
     [InlineData("--progid ascom.gs.mounts.Telescope3", Codebase.GSMounts)]
     [InlineData("--progid ASCOM.GS.Sky.Telescope", Codebase.GSServer)]
     [InlineData("--host localhost --port 31416 --device 0", Codebase.GreenSwampAlpaca)]
@@ -51,7 +51,7 @@ public class LoadCliTests
 
     [Theory]
     [InlineData("--scenario S5")]
-    [InlineData("--progid ASCOM.GS.Mounts.Telescope1 --host localhost")]
+    [InlineData("--progid ASCOM.GS.Mount1.Telescope --host localhost")]
     public void Both_or_neither_of_progid_and_host_is_refused(string line)
         => Assert.NotNull(Server(line).Problem);
 
@@ -133,7 +133,7 @@ public class LoadCliTests
     {
         Assert.Equal(TargetKind.Com, TestTarget.KindOf(Codebase.GSMounts));
         Assert.Equal("COM", Codebase.GSMounts.ServerType());
-        var target = new TestTarget { Codebase = Codebase.GSMounts, ProgId = "ASCOM.GS.Mounts.Telescope1" };
+        var target = new TestTarget { Codebase = Codebase.GSMounts, ProgId = "ASCOM.GS.Mount1.Telescope" };
         var round = JsonSerializer.Deserialize<TestTarget>(JsonSerializer.Serialize(target, ReportStore.Json), ReportStore.Json)!;
         Assert.Equal(Codebase.GSMounts, round.Codebase);
         // Older files and the two other servers read as before.

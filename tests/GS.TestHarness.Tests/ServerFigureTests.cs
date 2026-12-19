@@ -1,0 +1,201 @@
+﻿/* Copyright(C) 2026  Rob Morgan (robert.morgan.e@gmail.com)
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published
+    by the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+using GS.TestHarness.Engine;
+using Xunit;
+
+namespace GS.TestHarness.Tests;
+
+/// <summary>The server's own figures (the gs.* actions and GS.Mounts' mount API): read the same way over COM and Alpaca, judged by the limits, and absent without harm.</summary>
+[Collection("LoadRun")]
+public sealed class ServerFigureTests : IDisposable
+{
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "gs-harness-serverfigs-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        LoadRun.OpenOverride = null;
+        LoadRun.ApiLinkOverride = null;
+        LoadRun.SampleInterval = TimeSpan.FromMinutes(1);
+        if (Directory.Exists(_folder)) Directory.Delete(_folder, true);
+    }
+
+    private const string Link = """
+        { "express": { "averageQueueWaitMs": 0.4, "maximumQueueWaitMs": 3.1, "averageRoundTripMs": 1.1, "percentile95RoundTripMs": 1.9, "maximumRoundTripMs": 6.0, "timeouts": 0, "resyncs": 0, "retries": 0, "lateReplies": 0 },
+        "normal": { "averageQueueWaitMs": 2.3, "maximumQueueWaitMs": 14.8, "averageRoundTripMs": 1.2, "percentile95RoundTripMs": 2.0, "maximumRoundTripMs": 9.5, "timeouts": 0, "resyncs": 0, "retries": 1, "lateReplies": 0 },
+        "pollTargetMs": 100, "pollAchievedMs": 101.3 }
+        """;
+
+    private static string Pulses(double dispatchP99, double dispatchMax = 7.9, double accuracyP95 = 1.1) => $$"""
+        { "ra": { "count": 412, "refused": 0, "lockWait": { "p50": 0.02, "p95": 0.1, "p99": 0.4, "max": 2.1 }, "wake": { "p50": 0.05, "p95": 0.2, "p99": 0.5, "max": 1.4 },
+                  "dispatch": { "p50": 0.6, "p95": 1.3, "p99": {{dispatchP99}}, "max": {{dispatchMax}} }, "accuracy": { "p95": {{accuracyP95}}, "max": 3.0 } },
+          "dec": { "count": 398, "refused": 2, "dispatch": { "p50": 0.6, "p95": 1.3, "p99": 1.0, "max": 2.0 }, "accuracy": { "p95": 0.5, "max": 1.0 } } }
+        """;
+
+    private const string Health = """[ { "name": "pulseAccuracy", "status": "ok", "value": 1.1, "unit": "ms", "amber": 2, "red": 10, "sinceUtc": "2026-12-19T03:12:44Z", "amberSeconds": 0.0, "redSeconds": 0.0 } ]""";
+    private const string Process = """{ "cpuPercent": 6.2, "workingSetMb": 182, "privateMb": 150, "gcPauseMsMax": 1.8, "gcPauseMsTotal": 12, "gen2Collections": 3, "threadPoolQueueLength": 0, "threads": 41, "handles": 612, "uptimeSeconds": 900 }""";
+
+    private static FakeTelescope Gs(double dispatchP99 = 2.2)
+    {
+        var fake = new FakeTelescope();
+        fake.ServerActions["gs.linkstatistics"] = Link;
+        fake.ServerActions["gs.pulsetimings"] = Pulses(dispatchP99);
+        fake.ServerActions["gs.health"] = Health;
+        fake.ServerActions["gs.process"] = Process;
+        fake.ServerActions["gs.metrics.reset"] = "ok";
+        return fake;
+    }
+
+    private const string Scenario = """
+        { "id": "T", "name": "Test", "minutes": 1,
+          "clients": [ { "name": "reader", "count": 1, "read": ["RightAscension"], "hz": 10 } ],
+          "needs": { "motion": false, "mount": "simulator" } }
+        """;
+
+    private async Task<(int Exit, RunReport Report)> RunAsync(FakeTelescope fake, TestTarget? target = null, double seconds = 2.5)
+    {
+        var store = new ReportStore(Path.Combine(_folder, "Reports"));
+        var number = 0;
+        LoadRun.OpenOverride = (_, _) => Task.FromResult<ITimedTelescopeSession>(new DirectSession(fake, Interlocked.Increment(ref number)));
+        LoadRun.SampleInterval = TimeSpan.FromSeconds(1);
+        var scenario = LoadScenarios.Parse(Scenario).Scenario! with { Minutes = seconds / 60 };
+        var exit = await LoadRun.RunAsync(target ?? new TestTarget { Codebase = Codebase.GSServer, ProgId = "ASCOM.Fake.Telescope" },
+            target?.Codebase ?? Codebase.GSServer, new RunOptions { CallTimeoutSeconds = 5 }, new LoadArgs { Scenario = "T" }, scenario, store, null, GateDecision.Stop);
+        return (exit, Assert.Single(await store.ListAsync()));
+    }
+
+    [Fact]
+    public async Task A_server_with_gs_actions_is_reset_then_read_at_the_start_every_interval_and_the_end()
+    {
+        var fake = Gs();
+        var (exit, report) = await RunAsync(fake);
+        Assert.Equal(0, exit);
+        Assert.Equal("gs.metrics.reset", fake.ActionsCalled[0]);
+        var server = report.Load!.Server!;
+        Assert.Equal("gs.* actions", server.Source);
+        Assert.True(server.Points.Count >= 3, $"{server.Points.Count} points"); // start, about 1 s, 2 s, and the end
+        Assert.Equal(1.9, server.Last!.Link!.Express!.Percentile95RoundTripMs);
+        Assert.Equal(101.3, server.Last.Link.PollAchievedMs);
+        Assert.Equal(2.2, server.Last.Pulses!.Ra!.Dispatch!.P99);
+        Assert.Null(server.Last.Pulses.Dec!.Wake); // an axis with no such stage gives null
+        Assert.Equal("pulseAccuracy", Assert.Single(server.Last.Health!).Name);
+        Assert.Equal(182, server.Last.Process!.WorkingSetMb);
+        Assert.Contains("Server figures (gs.* actions)", ReportStore.ToMarkdown(report));
+
+        // The limits that need them are now measured, and pass.
+        var limits = report.Load.Limits.ToDictionary(l => l.Id);
+        Assert.Equal(LoadLimitRow.Pass, limits["pulse-dispatch-p99"].Status);
+        Assert.Equal("2.2 ms", limits["pulse-dispatch-p99"].Measured);
+        Assert.Equal(LoadLimitRow.Pass, limits["pulse-dispatch-max"].Status);
+        Assert.Equal(LoadLimitRow.Pass, limits["pulse-accuracy-p95"].Status);
+        Assert.Equal(LoadLimitRow.Pass, limits["process-cpu"].Status);
+        Assert.Equal(LoadLimitRow.Pass, limits["health"].Status);
+        Assert.Equal(LoadLimitRow.NotMeasured, limits["abortslew-stops"].Status);
+    }
+
+    [Fact]
+    public async Task A_slow_dispatch_and_a_red_health_check_fail_the_run()
+    {
+        var fake = Gs(dispatchP99: 9);
+        fake.ServerActions["gs.health"] = Health.Replace("\"redSeconds\": 0.0", "\"redSeconds\": 3.0");
+        var (exit, report) = await RunAsync(fake);
+        Assert.Equal(1, exit);
+        Assert.Equal(Outcome.Fail, report.Results.Single(r => r.Member == "pulse-dispatch-p99").Outcome);
+        var health = report.Results.Single(r => r.Member == "health");
+        Assert.Equal(Outcome.Fail, health.Outcome);
+        Assert.Contains("red", health.Actual);
+    }
+
+    [Fact]
+    public async Task Amber_for_more_than_one_percent_of_the_run_fails_health()
+    {
+        var fake = Gs();
+        fake.ServerActions["gs.health"] = Health.Replace("\"amberSeconds\": 0.0", "\"amberSeconds\": 1.0"); // 1 s of 2.5 s
+        var (_, report) = await RunAsync(fake);
+        Assert.Equal(LoadLimitRow.Fail, report.Load!.Limits.Single(l => l.Id == "health").Status);
+    }
+
+    [Fact]
+    public async Task A_server_without_gs_actions_is_measured_from_the_client_side_and_says_so()
+    {
+        var (exit, report) = await RunAsync(new FakeTelescope());
+        Assert.Equal(0, exit);
+        var server = report.Load!.Server!;
+        Assert.Equal("none", server.Source);
+        Assert.Contains(server.Notes, n => n.Contains("client side only"));
+        Assert.Contains(report.Load.Limits, l => l.Id == "pulse-dispatch-p99" && l.Status == LoadLimitRow.NotMeasured);
+    }
+
+    [Fact]
+    public async Task Without_gs_actions_a_GS_Mounts_driver_falls_back_to_its_mount_api_for_the_link_figures_only()
+    {
+        var reads = 0;
+        LoadRun.ApiLinkOverride = () => { reads++; return Task.FromResult<LinkFigures?>(new LinkFigures { Normal = new LaneFigures { Percentile95RoundTripMs = 2.5 } }); };
+        var (_, report) = await RunAsync(new FakeTelescope(), new TestTarget { Codebase = Codebase.GSMounts, ProgId = "ASCOM.GS.Mount1.Telescope" });
+        var server = report.Load!.Server!;
+        Assert.Equal("MountApi", server.Source);
+        Assert.True(reads >= 2);
+        Assert.Equal(2.5, server.Last!.Link!.Normal!.Percentile95RoundTripMs);
+        Assert.Null(server.Last.Pulses);
+        Assert.Contains(server.Notes, n => n.Contains("mount API"));
+        Assert.Contains(report.Load.Limits, l => l.Id == "pulse-dispatch-p99" && l.Status == LoadLimitRow.NotMeasured);
+    }
+
+    [Fact]
+    public async Task An_action_that_fails_or_answers_badly_is_a_note_and_the_run_goes_on()
+    {
+        var fake = Gs();
+        fake.ServerActions["gs.health"] = "not json";
+        fake.ServerActions["gs.process"] = "{ \"cpuPercent\": \"x\" }";
+        var (exit, report) = await RunAsync(fake);
+        Assert.Equal(0, exit);
+        var server = report.Load!.Server!;
+        Assert.Contains(server.Notes, n => n.Contains("gs.health couldn't be read"));
+        Assert.Contains(server.Notes, n => n.Contains("gs.process couldn't be read"));
+        Assert.NotNull(server.Last!.Link);
+        Assert.Contains(report.Load.Limits, l => l.Id == "health" && l.Status == LoadLimitRow.NotMeasured);
+    }
+
+    [Fact]
+    public void Working_set_growth_is_measured_after_the_first_hour_and_needs_a_long_run()
+    {
+        ServerFigures Make(params (double S, double Ws)[] pts) => new() { Source = "gs.* actions", Points = [.. pts.Select(p => new ServerPoint(p.S, null, p.Ws, null, null, null))] };
+        Assert.Null(Make((0, 100), (600, 105)).Resolve("workingSetGrowth", 600, 10).Value);
+        var grown = Make((0, 100), (3600, 200), (7200, 230)).Resolve("workingSetGrowth", 7200, 10);
+        Assert.Equal(15, grown.Value!.Value, 6); // from 200 at the first hour to 230
+        Assert.Null(Make().Resolve("somethingNew", 1, 1).Value);
+    }
+
+    [Theory]
+    [InlineData("ASCOM.GS.Mount3.Telescope", 3, "ASCOM.GS.Mount5.Telescope", "GS.Mount3.MountApi")]
+    [InlineData("ASCOM.GS.Mounts.Telescope3", 3, "ASCOM.GS.Mounts.Telescope5", "GS.Mounts.MountApi3")]
+    public void Both_styles_of_GS_Mounts_names_are_understood_and_a_slot_keeps_its_style(string progId, int slot, string forSlot5, string firstApi)
+    {
+        Assert.Equal(slot, GsMountsNames.SlotOf(progId));
+        Assert.True(GsMountsNames.IsDriver(progId));
+        Assert.Equal(forSlot5, GsMountsNames.DriverFor(progId, 5));
+        Assert.Equal(firstApi, GsMountsNames.ApiProgIds(progId)[0]);
+        Assert.Equal(2, GsMountsNames.ApiProgIds(progId).Count);
+    }
+
+    [Fact]
+    public void Other_progids_are_not_GS_Mounts()
+    {
+        Assert.False(GsMountsNames.IsDriver("ASCOM.GS.Server.Telescope"));
+        Assert.False(GsMountsNames.IsDriver("ASCOM.GS.Mount.Telescope"));
+        Assert.Empty(GsMountsNames.ApiProgIds("ASCOM.Simulator.Telescope"));
+    }
+}

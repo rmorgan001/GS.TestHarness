@@ -56,7 +56,7 @@ public static class LoadCli
 {
     internal static readonly Regex BuiltIn = new(@"^(S([1-9]|1[0-5])|P[1-5])$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    /// <summary>The GS.Mounts slots, each its own driver (<c>ASCOM.GS.Mounts.TelescopeN</c>).</summary>
+    /// <summary>The GS.Mounts slots, each its own driver (<c>ASCOM.GS.MountN.Telescope</c>).</summary>
     public const int MaxSlot = 6;
 
     /// <summary>The server the command line names: a --progid is a COM driver, a --host an Alpaca server; giving both or neither is a mistake.</summary>
@@ -67,7 +67,7 @@ public static class LoadCli
         if (progId is not null && host is not null)
             return (null, "give --progid (a COM driver) or --host (an Alpaca server), not both.");
         if (progId is not null)
-            return (progId.StartsWith("ASCOM.GS.Mounts.", StringComparison.OrdinalIgnoreCase) ? Codebase.GSMounts : Codebase.GSServer, null);
+            return (GsMountsNames.IsDriver(progId) ? Codebase.GSMounts : Codebase.GSServer, null);
         if (host is not null) return (Codebase.GreenSwampAlpaca, null);
         return (null, "say which server: --progid <COM driver> or --host <Alpaca host>.");
     }
@@ -136,9 +136,9 @@ public static class LoadCli
     public static string? Check(LoadArgs args, Codebase server, MountKind mount)
     {
         if (args.Slots is not null && server != Codebase.GSMounts)
-            return "--slots is for GS.Mounts only (its slots are the ASCOM.GS.Mounts.TelescopeN drivers).";
+            return "--slots is for GS.Mounts only (its slots are the ASCOM.GS.MountN.Telescope drivers).";
         if (args.ScenarioId == "S3" && server != Codebase.GSMounts)
-            return "S3 loads six GS.Mounts slots at once, so it only runs against a GS.Mounts driver (ASCOM.GS.Mounts.TelescopeN).";
+            return "S3 loads six GS.Mounts slots at once, so it only runs against a GS.Mounts driver (ASCOM.GS.MountN.Telescope).";
         var realOnly = args.SNumber is >= 10 and <= 15;
         if (realOnly && mount != MountKind.RealMount)
             return $"{args.ScenarioId} runs against a real mount: add --mount real.";

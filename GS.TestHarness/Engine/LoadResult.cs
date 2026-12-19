@@ -93,6 +93,9 @@ public sealed class LoadRunResult
     /// <summary>What happened that isn't a measurement: events that ran, events that couldn't, the state put back.</summary>
     public List<string> Notes { get; } = [];
 
+    /// <summary>What the server reported about itself (null: not asked).</summary>
+    public ServerFigures? Server { get; set; }
+
     public string? CsvPath { get; set; }
     public long CsvRows { get; set; }
 }

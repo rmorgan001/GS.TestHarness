@@ -63,6 +63,9 @@ public sealed record LoadSummary
 
     /// <summary>How the run compares with an earlier one, if there was one to compare with.</summary>
     public LoadComparison? Comparison { get; init; }
+
+    /// <summary>What the server reported about itself (null: the run didn't ask).</summary>
+    public ServerFigures? Server { get; init; }
 }
 
 /// <summary>Makes a Load run's report: the same <see cref="RunReport"/> the other tests save, so it is stored, listed and downloaded the same way.</summary>
@@ -90,6 +93,7 @@ public static class LoadReportBuilder
         HarnessLateP99 = run.HarnessLate.Percentile(99),
         HarnessLateMax = run.HarnessLate.MaxMs,
         Notes = run.Notes,
+        Server = run.Server,
         CsvFile = run.CsvPath is { } csv ? Path.GetFileName(csv) : null,
         CsvRows = run.CsvRows
     };
@@ -126,7 +130,7 @@ public static class LoadReportBuilder
         var summary = Summarise(scenario, run);
         if (limits is not null)
         {
-            var rows = limits.Evaluate(scenario.Id, summary.Members, LoadLimitSet.IsSamePc(target));
+            var rows = limits.Evaluate(scenario.Id, summary.Members, LoadLimitSet.IsSamePc(target), summary.Server, summary.Seconds);
             foreach (var row in rows)
             {
                 var outcome = row.Status switch { LoadLimitRow.Pass => Outcome.Pass, LoadLimitRow.Fail => Outcome.Fail, _ => Outcome.Skipped };
@@ -169,6 +173,38 @@ public static class LoadReportBuilder
         return $"| {load.ScenarioId} | {target.Display} | {started:yyyy-MM-dd} | {F(load.Seconds / 60)} | {load.Clients} | "
             + $"{(properties.Count > 0 ? F(properties.Max(m => m.ServiceP99)) : "–")} | {(pulse is null ? "–" : F(pulse.ServiceP99))} | "
             + $"{load.Members.Sum(m => m.Errors - m.Hung):N0} | {load.Members.Sum(m => m.Hung):N0} | {verdict} |";
+    }
+
+    private static void AppendServer(System.Text.StringBuilder sb, ServerFigures server)
+    {
+        string F(double? v) => v is { } x ? x.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) : "–";
+        sb.AppendLine().AppendLine($"### Server figures ({server.Source})").AppendLine();
+        foreach (var n in server.Notes) sb.AppendLine($"> {n}").AppendLine();
+        if (server.Last?.Link is { } link)
+        {
+            sb.AppendLine("| Lane | Queue wait avg | max | Round trip avg | p95 | max | Timeouts | Resyncs | Retries | Late |").AppendLine("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+            foreach (var (name, lane) in new[] { ("Express", link.Express), ("Normal", link.Normal) })
+                if (lane is not null)
+                    sb.AppendLine($"| {name} | {F(lane.AverageQueueWaitMs)} | {F(lane.MaximumQueueWaitMs)} | {F(lane.AverageRoundTripMs)} | {F(lane.Percentile95RoundTripMs)} | {F(lane.MaximumRoundTripMs)} | {lane.Timeouts} | {lane.Resyncs} | {lane.Retries} | {lane.LateReplies} |");
+            if (link.PollTargetMs is not null) sb.AppendLine().AppendLine($"Poll interval: target {F(link.PollTargetMs)} ms, achieved {F(link.PollAchievedMs)} ms.");
+        }
+        if (server.Last?.Pulses is { } pulses)
+        {
+            sb.AppendLine().AppendLine("| Axis | Pulses | Refused | Lock wait p99 / max | Wake p99 / max | Dispatch p99 / max | Accuracy p95 / max |").AppendLine("|---|---:|---:|---|---|---|---|");
+            foreach (var (name, axis) in new[] { ("RA", pulses.Ra), ("Dec", pulses.Dec) })
+                if (axis is not null)
+                    sb.AppendLine($"| {name} | {axis.Count:N0} | {axis.Refused:N0} | {F(axis.LockWait?.P99)} / {F(axis.LockWait?.Max)} | {F(axis.Wake?.P99)} / {F(axis.Wake?.Max)} | {F(axis.Dispatch?.P99)} / {F(axis.Dispatch?.Max)} | {F(axis.Accuracy?.P95)} / {F(axis.Accuracy?.Max)} |");
+        }
+        if (server.Last?.Health is { Count: > 0 } health)
+        {
+            sb.AppendLine().AppendLine("| Health check | Status | Value | Amber at | Red at | Amber s | Red s |").AppendLine("|---|---|---:|---:|---:|---:|---:|");
+            foreach (var h in health)
+                sb.AppendLine($"| {h.Name} | {h.Status} | {F(h.Value)} {h.Unit} | {F(h.Amber)} | {F(h.Red)} | {F(h.AmberSeconds)} | {F(h.RedSeconds)} |");
+        }
+        if (server.Last?.Process is { } p)
+            sb.AppendLine().AppendLine($"Process: CPU {F(p.CpuPercent)}%, working set {F(p.WorkingSetMb)} MB, private {F(p.PrivateMb)} MB, GC pause max {F(p.GcPauseMsMax)} ms, gen 2 collections {p.Gen2Collections}, thread pool queue max {p.ThreadPoolQueueLength}, {p.Threads} threads, {p.Handles} handles.");
+        if (server.Points.Count > 2)
+            sb.AppendLine().AppendLine($"Read {server.Points.Count} times over the run; working set {F(server.Points[0].WorkingSetMb)} MB at the start, {F(server.Points[^1].WorkingSetMb)} MB at the end.");
     }
 
     /// <summary>The Load sections of a report's Markdown.</summary>
@@ -223,6 +259,7 @@ public static class LoadReportBuilder
             sb.AppendLine().AppendLine("Notes:").AppendLine();
             foreach (var n in load.Notes) sb.AppendLine($"- {n}");
         }
+        if (load.Server is { } server) AppendServer(sb, server);
         if (load.CsvFile is not null) sb.AppendLine().AppendLine($"Every call ({load.CsvRows:N0} rows): `{load.CsvFile}` in the reports folder.");
     }
 }

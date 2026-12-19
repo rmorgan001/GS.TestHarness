@@ -393,10 +393,18 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4, IClie
     public string DriverVersion => Has(Defect.DriverVersionFull) ? "1.2.3.3" : "1.0";
     public short InterfaceVersion => Has(Defect.InterfaceVersionUnreadable) ? throw new ASCOM.DriverException("InterfaceVersion failed") : (short)(Has(Defect.InterfaceVersion5) ? 5 : Has(Defect.InterfaceVersion2) ? 2 : Has(Defect.InterfaceVersion3) ? 3 : 4);
     public string Name => "Fake GEM";
-    public IList<string> SupportedActions => Has(Defect.ActionWrongError) ? ["SLEWTOHA"] : [];
+    public IList<string> SupportedActions => Has(Defect.ActionWrongError) ? ["SLEWTOHA"] : [.. ServerActions.Keys];
+
+    /// <summary>The server's own figures, for the Load test: action name to the JSON it returns (none by default, so the fake offers no gs.* actions).</summary>
+    public Dictionary<string, string> ServerActions { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The actions called, in order (gs.metrics.reset among them).</summary>
+    public List<string> ActionsCalled { get; } = [];
 
     public string Action(string actionName, string actionParameters)
     {
+        lock (ActionsCalled) ActionsCalled.Add(actionName);
+        if (ServerActions.TryGetValue(actionName, out var reply)) return reply;
         if (Has(Defect.UnknownActionHangs)) Thread.Sleep(3000);
         if (Has(Defect.ActionWrongError))
             throw new ASCOM.InvalidOperationException($"Command: '{actionName}' is not recognised by the Scope Simulator .NET driver.");

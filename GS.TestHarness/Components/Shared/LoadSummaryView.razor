@@ -105,6 +105,66 @@
     <pre class="mono small">@LoadReportBuilder.ResultsHeader
 @Summary.ResultsRow</pre>
 }
+@if (Summary.Server is { } server)
+{
+    <h3>Server figures <small class="muted">@server.Source</small></h3>
+    @foreach (var n in server.Notes) { <p class="muted small">@n</p> }
+    @if (server.Last?.Link is { } link)
+    {
+        <table class="results">
+            <thead><tr><th>Lane</th><th class="num">Queue wait avg</th><th class="num">max</th><th class="num">Round trip avg</th><th class="num">p95</th><th class="num">max</th>
+                <th class="num">Timeouts</th><th class="num">Resyncs</th><th class="num">Retries</th><th class="num">Late</th></tr></thead>
+            <tbody>
+                @foreach (var (name, lane) in new[] { ("Express", link.Express), ("Normal", link.Normal) })
+                {
+                    if (lane is null) continue;
+                    <tr><td>@name</td><td class="num">@F(lane.AverageQueueWaitMs)</td><td class="num">@F(lane.MaximumQueueWaitMs)</td>
+                        <td class="num">@F(lane.AverageRoundTripMs)</td><td class="num">@F(lane.Percentile95RoundTripMs)</td><td class="num">@F(lane.MaximumRoundTripMs)</td>
+                        <td class="num">@lane.Timeouts</td><td class="num">@lane.Resyncs</td><td class="num">@lane.Retries</td><td class="num">@lane.LateReplies</td></tr>
+                }
+            </tbody>
+        </table>
+        @if (link.PollTargetMs is not null) { <p class="muted small">Poll interval: target @F(link.PollTargetMs.Value) ms, achieved @(link.PollAchievedMs is { } pa ? F(pa) : "–") ms.</p> }
+    }
+    @if (server.Last?.Pulses is { } pulses)
+    {
+        <table class="results">
+            <thead><tr><th>Axis</th><th class="num">Pulses</th><th class="num">Refused</th><th>Lock wait p99 / max</th><th>Wake p99 / max</th><th>Dispatch p99 / max</th><th>Accuracy p95 / max</th></tr></thead>
+            <tbody>
+                @foreach (var (name, axis) in new[] { ("RA", pulses.Ra), ("Dec", pulses.Dec) })
+                {
+                    if (axis is null) continue;
+                    <tr><td>@name</td><td class="num">@axis.Count.ToString("N0")</td><td class="num">@axis.Refused.ToString("N0")</td>
+                        <td>@Two(axis.LockWait?.P99, axis.LockWait?.Max)</td><td>@Two(axis.Wake?.P99, axis.Wake?.Max)</td>
+                        <td>@Two(axis.Dispatch?.P99, axis.Dispatch?.Max)</td><td>@Two(axis.Accuracy?.P95, axis.Accuracy?.Max)</td></tr>
+                }
+            </tbody>
+        </table>
+    }
+    @if (server.Last?.Health is { Count: > 0 } health)
+    {
+        <table class="results">
+            <thead><tr><th>Health check</th><th>Status</th><th class="num">Value</th><th class="num">Amber at</th><th class="num">Red at</th><th class="num">Amber s</th><th class="num">Red s</th></tr></thead>
+            <tbody>
+                @foreach (var h in health)
+                {
+                    <tr><td class="mono">@h.Name</td><td>@h.Status</td><td class="num">@(h.Value is { } v ? F(v) + " " + h.Unit : "–")</td>
+                        <td class="num">@(h.Amber is { } am ? F(am) : "–")</td><td class="num">@(h.Red is { } rd ? F(rd) : "–")</td>
+                        <td class="num">@F(h.AmberSeconds)</td><td class="num">@F(h.RedSeconds)</td></tr>
+                }
+            </tbody>
+        </table>
+    }
+    @if (server.Last?.Process is { } proc)
+    {
+        <p class="small">Process: CPU @F(proc.CpuPercent)%, working set @F(proc.WorkingSetMb) MB, private @F(proc.PrivateMb) MB, GC pause max @F(proc.GcPauseMsMax) ms,
+            gen 2 collections @proc.Gen2Collections, thread pool queue max @proc.ThreadPoolQueueLength, @proc.Threads threads, @proc.Handles handles.</p>
+    }
+    @if (server.Points.Count > 2)
+    {
+        <p class="muted small">Read @server.Points.Count times over the run; working set @(server.Points[0].WorkingSetMb is { } w0 ? F(w0) : "–") MB at the start, @(server.Points[^1].WorkingSetMb is { } w1 ? F(w1) : "–") MB at the end.</p>
+    }
+}
 @if (Summary.ErrorKinds.Count > 0)
 {
     <h3>Errors</h3>
@@ -124,6 +184,8 @@
 
 @code {
     [Parameter, EditorRequired] public LoadSummary Summary { get; set; } = null!;
+
+    private static string Two(double? a, double? b) => a is null && b is null ? "–" : $"{(a is { } x ? F(x) : "–")} / {(b is { } y ? F(y) : "–")}";
 
     private static string F(double v) => v.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture);
 }

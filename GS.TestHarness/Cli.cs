@@ -27,7 +27,7 @@ namespace GS.TestHarness;
 ///                [--mount simulator|real]
 ///                [--source C:\src\GSServer | https://github.com/owner/repo] [--conformu ConformU-debug-log.txt] [--follow 1-RAC0012 | 1-RCU0012] [--md report.md]
 /// GS.TestHarness --run COM [--progid ASCOM.GS.Sky.Telescope] [--motion] ...
-/// GS.TestHarness --run Load (--progid ASCOM.GS.Mounts.Telescope1 | --host localhost --port 31416 --device 0) --scenario S5 [--minutes n] [--slots 1,2] [--dry-run] ...
+/// GS.TestHarness --run Load (--progid ASCOM.GS.Mount1.Telescope | --host localhost --port 31416 --device 0) --scenario S5 [--minutes n] [--slots 1,2] [--dry-run] ...
 /// </code>
 /// The report is saved like a run from the web page. Exit code: 0 no failures, 1 failures or errors, 2 bad arguments.
 /// </summary>
@@ -252,7 +252,7 @@ public static class Cli
         foreach (var e in scenario.Events)
             Console.WriteLine($"  at {e.At}: {e.Do}{(e.Do == "prompt" ? $" \"{e.Text}\"" : $" {e.Client}")}.");
         if (load.Slots is { } slots)
-            Console.WriteLine("Slots: " + string.Join(", ", slots.Select(n => $"ASCOM.GS.Mounts.Telescope{n}")) + ".");
+            Console.WriteLine("Slots: " + string.Join(", ", slots.Select(n => $"ASCOM.GS.Mount{n}.Telescope")) + ".");
         Console.WriteLine($"Load generators: CPU {load.CpuPercent}%, disk {(load.Disk ? "on" : "off")}; " +
                           (load.Emulators.Count > 0 ? $"mount emulator on {string.Join(", ", load.Emulators)}." : "no mount emulator."));
         Console.WriteLine($"Motion {(options.AllowMotion ? "on" : "off")}, mount {options.Mount.ToString().ToLowerInvariant()}.");

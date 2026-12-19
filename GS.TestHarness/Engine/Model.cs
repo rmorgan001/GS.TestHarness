@@ -43,7 +43,7 @@ public enum Codebase
     /// <summary>GreenSwampAlpaca: the Alpaca server.</summary>
     GreenSwampAlpaca,
 
-    /// <summary>GS.Mounts: the ASCOM.GS.Mounts.TelescopeN COM drivers (one per slot).</summary>
+    /// <summary>GS.Mounts: the ASCOM.GS.MountN.Telescope COM drivers (one per slot).</summary>
     GSMounts
 }
 
