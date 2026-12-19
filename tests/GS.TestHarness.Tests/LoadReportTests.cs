@@ -89,8 +89,9 @@ public sealed class LoadReportTests : IDisposable
     [Fact]
     public async Task Calls_that_fail_make_a_failed_report_and_exit_1()
     {
-        // The pulses are refused: tracking is off, so every PulseGuide raises InvalidOperationException.
-        var fake = new FakeTelescope();
+        // The pulses are refused: tracking is off and the mount says it can't be turned on (a run turns it on when it can),
+        // so every PulseGuide raises InvalidOperationException.
+        var fake = new FakeTelescope(Defect.TrackingSetWhenCantSet);
         await using (var setup = new DirectSession(fake, 90))
         {
             await setup.ConnectClientAsync(TimeSpan.FromSeconds(5));
