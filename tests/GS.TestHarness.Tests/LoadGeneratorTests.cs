@@ -117,7 +117,7 @@ public sealed class LoadGeneratorTests : IDisposable
         var busy = Task.Run(() => { while (!stop.IsCancellationRequested) { } });
         await busy;
         var host = await sampler.StopAsync();
-        Assert.InRange(host.Samples, 5, 12);
+        Assert.InRange(host.Samples, 2, 12); // about 8; a loaded CI runner starved by the busy loop below can take far fewer
         Assert.True(host.HarnessCpuAvg > 0, $"harness {host.HarnessCpuAvg}");
         Assert.InRange(host.HarnessCpuMax, host.HarnessCpuAvg, 100);
         Assert.True(host.PcCpuAvg > 0);

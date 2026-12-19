@@ -141,7 +141,7 @@ internal static class LoadRun
                 Faults = emulators, Prompter = plan.Prompter,
                 OpenCamera = role => CameraDevices.Open(args.Cameras[role], callTimeout)
             },
-            (_, number) => OpenAsync(slots.Count > 1 ? target with { ProgId = GsMountsNames.DriverFor(slots[(number - 1) % slots.Count]) } : target, callTimeout));
+            (_, number) => OpenAsync(slots.Count > 1 ? target with { ProgId = GsMountsNames.DriverFor(SlotFor(slots, number)) } : target, callTimeout));
         if (engine.Problem() is { } problem) return new LoadOutcome { Failure = problem, BadOptions = true };
 
         // The load generators start first, and the host's CPU is sampled from the moment the clients begin.
@@ -334,6 +334,9 @@ internal static class LoadRun
 
     /// <summary>For the harness's own tests: every run is this long, so a tier's several runs are seconds, not minutes.</summary>
     internal static TimeSpan? LengthOverride { get; set; }
+
+    /// <summary>The slot a connection goes to: the clients take the slots in turn, and the control client (number 0) takes the first.</summary>
+    internal static int SlotFor(IReadOnlyList<int> slots, int number) => slots[Math.Max(0, number - 1) % slots.Count];
 
     /// <summary>How often the server's figures are read (a minute; the harness's own tests shorten it).</summary>
     internal static TimeSpan SampleInterval { get; set; } = TimeSpan.FromMinutes(1);
