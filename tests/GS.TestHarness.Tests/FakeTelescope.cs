@@ -15,6 +15,7 @@
  */
 
 using System.Collections;
+using System.Runtime.CompilerServices;
 using ASCOM;
 using ASCOM.Common.DeviceInterfaces;
 using GS.TestHarness.Engine;
@@ -173,7 +174,44 @@ public enum Defect
     SlewingEndsBeforeAxisStops,
 
     /// <summary>As the ASCOM Alpaca Simulators: SupportedActions lists one action, and an unknown one gets InvalidOperationException.</summary>
-    ActionWrongError
+    ActionWrongError,
+
+    // For the Load test (LoadFake tests): delays, a lock and a thread per pulse, set through <see cref="FakeTelescope.Delays"/>.
+
+    /// <summary>SyncToCoordinates holds the server's lock for <see cref="FakeDelays.SyncLockHold"/> while it works, and PulseGuide needs that lock: a pulse during a sync waits for it.</summary>
+    SyncHoldsPulseLock,
+
+    /// <summary>Each PulseGuide starts a new thread, which begins the pulse after <see cref="FakeDelays.PulseThreadStart"/> (the thread's start-up).</summary>
+    PulseOnNewThread
+}
+
+/// <summary>
+/// How long the fake mount takes, for the Load test: every call can be given a delay, by member, and the server-side delays of
+/// <see cref="Defect.SyncHoldsPulseLock"/> and <see cref="Defect.PulseOnNewThread"/> are set here. All zero by default, so a fake
+/// answers at once unless a test says otherwise.
+/// </summary>
+public sealed class FakeDelays
+{
+    /// <summary>Added to every call that needs the mount connected (every property and method but Connected).</summary>
+    public TimeSpan Every { get; set; }
+
+    /// <summary>Added to calls of one member, by name ("RightAscension", "PulseGuide"), as well as <see cref="Every"/>.</summary>
+    public Dictionary<string, TimeSpan> Members { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>How long a sync holds the server's lock (<see cref="Defect.SyncHoldsPulseLock"/>).</summary>
+    public TimeSpan SyncLockHold { get; set; }
+
+    /// <summary>How long a new pulse thread takes to begin the pulse (<see cref="Defect.PulseOnNewThread"/>).</summary>
+    public TimeSpan PulseThreadStart { get; set; }
+
+    /// <summary>Waits this long on the calling thread; short delays are spun, as a sleep is only good to the timer's tick (about 15 ms).</summary>
+    internal static void Wait(TimeSpan delay)
+    {
+        if (delay <= TimeSpan.Zero) return;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        if (delay > TimeSpan.FromMilliseconds(30)) Thread.Sleep(delay - TimeSpan.FromMilliseconds(20));
+        while (watch.Elapsed < delay) Thread.SpinWait(50);
+    }
 }
 
 /// <summary>
@@ -217,12 +255,22 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4, IClie
 
     private bool Has(Defect d) => _defects.Contains(d);
 
+    /// <summary>The delays the Load test injects (none by default).</summary>
+    public FakeDelays Delays { get; } = new();
+
+    /// <summary>How many threads PulseGuide started (<see cref="Defect.PulseOnNewThread"/>).</summary>
+    public int PulseThreadsStarted => Volatile.Read(ref _pulseThreads);
+    private int _pulseThreads;
+
+    /// <summary>The server's lock that a sync holds and a pulse needs (<see cref="Defect.SyncHoldsPulseLock"/>).</summary>
+    private readonly object _serverLock = new();
+
     private void NeedSyncSlews(string member)
     {
         if (!SyncSlews) throw new MethodNotImplementedException(member);
     }
 
-    private void NeedConnected()
+    private void NeedConnected([CallerMemberName] string member = "")
     {
         NeedAlive();
         if (Has(Defect.RefusesUnconnectedClient))
@@ -230,6 +278,8 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4, IClie
             lock (_clients) if (!_clients.Contains(Client)) throw new NotConnectedException("Telescope not connected");
         }
         if (!IsConnected && !Has(Defect.NoConnectedCheck)) throw new NotConnectedException("not connected");
+        FakeDelays.Wait(Delays.Every);
+        if (Delays.Members.TryGetValue(member, out var delay)) FakeDelays.Wait(delay);
     }
 
     private bool _dead;
@@ -843,8 +893,12 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4, IClie
         CheckRaDec(rightAscension, declination);
         CheckCanMove();
         if (!_tracking) throw new ASCOM.InvalidOperationException("not tracking");
-        if (!Has(Defect.SyncIgnored)) SetPos(rightAscension, declination);
-        if (!Has(Defect.SyncDoesntSetTargets)) (_targetRa, _targetDec) = (rightAscension, declination);
+        lock (_serverLock)
+        {
+            if (Has(Defect.SyncHoldsPulseLock)) FakeDelays.Wait(Delays.SyncLockHold);
+            if (!Has(Defect.SyncIgnored)) SetPos(rightAscension, declination);
+            if (!Has(Defect.SyncDoesntSetTargets)) (_targetRa, _targetDec) = (rightAscension, declination);
+        }
     }
 
     public void SyncToTarget()
@@ -892,6 +946,30 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4, IClie
         CheckCanMove();
         if (!Has(Defect.PulseGuideWhileNotTracking) && !_tracking) throw new ASCOM.InvalidOperationException("not tracking");
         if (_slewing && !Has(Defect.PulseGuideWhileSlewing)) throw new ASCOM.InvalidOperationException("slewing");
+        if (Has(Defect.PulseOnNewThread))
+        {
+            // A new thread per pulse: the call returns, and the pulse begins when the thread has started.
+            var late = DateTime.UtcNow.Add(Delays.PulseThreadStart).AddMilliseconds(duration);
+            if (late > _pulseUntil) _pulseUntil = late;
+            Interlocked.Increment(ref _pulseThreads);
+            new Thread(() =>
+            {
+                FakeDelays.Wait(Delays.PulseThreadStart);
+                StartPulse(direction, duration);
+            }) { IsBackground = true, Name = "Fake pulse" }.Start();
+            return;
+        }
+        StartPulse(direction, duration);
+    }
+
+    private void StartPulse(GuideDirection direction, int duration)
+    {
+        // A pulse needs the server's lock: a sync holding it (SyncHoldsPulseLock) makes it wait.
+        lock (_serverLock) StartPulseLocked(direction, duration);
+    }
+
+    private void StartPulseLocked(GuideDirection direction, int duration)
+    {
         var until = DateTime.UtcNow.AddMilliseconds(duration);
         if (until > _pulseUntil) _pulseUntil = until;
         // The pulse moves the mount over its duration: North raises Dec and East raises RA, on either side of the pier.
