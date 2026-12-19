@@ -318,7 +318,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         stats.Calls++;
         stats.Errors++;
         c.Failed++;
-        var error = AscomError.Unwrap(ex);
+        var error = AscomError.Unwrap(ex) ?? ex;
         var key = (member, error.GetType().Name);
         c.ErrorKinds[key] = c.ErrorKinds.TryGetValue(key, out var seen) ? (seen.Count + 1, seen.First) : (1, error.Message);
     }
@@ -693,7 +693,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         if (!c.Stats.TryGetValue(member, out var stats)) c.Stats[member] = stats = new LoadMemberStats { Member = member };
         stats.Errors++;
         c.Errors++;
-        var error = AscomError.Unwrap(timed.Error!);
+        var error = AscomError.Unwrap(timed.Error!) ?? timed.Error!;
         var kind = timed.TimedOut ? "Hung" : error.GetType().Name;
         if (timed.TimedOut) { stats.Hung++; c.Hung++; }
         var key = (member, kind);

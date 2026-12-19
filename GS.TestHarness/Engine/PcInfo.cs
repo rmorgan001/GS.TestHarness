@@ -64,12 +64,14 @@ public sealed record PcInfo
         };
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static string? CpuName()
     {
         using var key = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
         return (key?.GetValue("ProcessorNameString") as string)?.Trim();
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static string? WindowsName()
     {
         using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
