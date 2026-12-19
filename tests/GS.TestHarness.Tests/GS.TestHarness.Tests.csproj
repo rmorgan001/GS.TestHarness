@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\GS.TestHarness\GS.TestHarness.csproj" />
+    <ProjectReference Include="..\..\GS.MountEmulator\GS.MountEmulator.csproj" />
   </ItemGroup>
 
 </Project>
