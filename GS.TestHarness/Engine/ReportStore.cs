@@ -131,14 +131,14 @@ public sealed class ReportStore(string folder)
     /// </summary>
     public async Task<RunReport?> LoadAsync(string id)
     {
-        if (Regex.Match(id.Trim(), @"^(?:([1-3])-)?(RAC|RCU|R)?0*(\d{1,9})$", RegexOptions.IgnoreCase) is { Success: true } reference)
+        if (Regex.Match(id.Trim(), @"^(?:([1-3])-)?(RAC|RCU|RLT|R)?0*(\d{1,9})$", RegexOptions.IgnoreCase) is { Success: true } reference)
         {
             var tier = reference.Groups[1].Success ? int.Parse(reference.Groups[1].Value) : 0;
             var prefix = reference.Groups[2].Value.ToUpperInvariant();
             var number = int.Parse(reference.Groups[3].Value);
             return (await ListAsync()).FirstOrDefault(r => r.Number == number
                 && (tier == 0 || r.Options.Tier == tier)
-                && (prefix is "" or "R" || (prefix == RunReport.ConformUPrefix) == (r.ConformULog is not null)));
+                && (prefix is "" or "R" || prefix == RunReport.PrefixOf(r.Kind)));
         }
         var path = PathOf(id);
         if (!File.Exists(path)) return null;
@@ -231,7 +231,7 @@ public sealed class ReportStore(string folder)
     /// whole run, not a re-run of some groups (its few findings would make everything else look new).
     /// </summary>
     public static bool Comparable(RunReport other, TestTarget target, int tier, bool conformU)
-        => TestTarget.SameDevice(other.Target, target) && other.Options.Tier == tier && (other.ConformULog is not null) == conformU
+        => TestTarget.SameDevice(other.Target, target) && other.Options.Tier == tier && other.Kind == (conformU ? TestKind.ConformU : TestKind.Conformance)
            && !other.Cancelled && !other.CommunicationLost && (tier > 1 || conformU || other.Options.Groups is null);
 
     public void Delete(string id)

@@ -6,6 +6,9 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+### Changed
+- **Report references know three tests, ready for the Load test.** A report now has a test kind (conformance check, ConformU debug log test or Load test) in place of a ConformU yes/no, and `RLT` references (such as `1-RLT0001`) are found like `RAC` and `RCU` ones. Existing reports and references are unchanged.
+
 ## [1.3.4] - 2026-12-11
 
 ### Changed
