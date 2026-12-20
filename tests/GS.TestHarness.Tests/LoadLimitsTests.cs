@@ -78,7 +78,7 @@ public sealed class LoadLimitsTests
     public void A_baseline_sets_each_axis_from_its_own_figure_and_says_where_it_came_from()
     {
         var set = BuiltIn();
-        var (based, changed) = set.WithBaseline(Baseline(0.65, 10.75), "1-RLT0200");
+        var (based, changed) = set.WithBaseline(Baseline(0.65, 10.75), "1-RLT0200", sameScenario: false);
         Assert.Equal(2, changed);
         Assert.Equal(5, based.Limits.Single(l => l.Id == "pulse-dispatch-typical-ra").Max);       // 0.65 ms is under the floor
         Assert.Contains("floor of 5 ms", based.Limits.Single(l => l.Id == "pulse-dispatch-typical-ra").Title);
@@ -93,13 +93,46 @@ public sealed class LoadLimitsTests
     [Fact]
     public void An_axis_the_baseline_didnt_measure_keeps_its_limit_and_a_baseline_with_neither_changes_nothing()
     {
-        var (onlyDec, one) = BuiltIn().WithBaseline(Baseline(null, 8), "1-RLT0200");
+        var (onlyDec, one) = BuiltIn().WithBaseline(Baseline(null, 8), "1-RLT0200", sameScenario: false);
         Assert.Equal(1, one);
         Assert.Equal(12, onlyDec.Limits.Single(l => l.Id == "pulse-dispatch-typical-ra").Max);
         Assert.Equal(9.0, onlyDec.Limits.Single(l => l.Id == "pulse-dispatch-typical-dec").Max);   // 8 ms plus 1 ms (10% is only 0.8)
         var (same, none) = BuiltIn().WithBaseline(Baseline(null, null), "1-RLT0200");
         Assert.Equal(0, none);
         Assert.DoesNotContain("baseline", same.Origin);
+    }
+
+    [Fact]
+    public void A_baseline_of_another_scenario_leaves_the_spread_and_worst_limits_as_they_were_and_says_so()
+    {
+        var (based, changed) = BuiltIn().WithBaseline(Baseline(0.65, 10.75), "1-RLT0200", sameScenario: false);
+        Assert.Equal(2, changed);   // the typical limits only
+        Assert.Equal(5, based.Limits.Single(l => l.Id == "pulse-dispatch-spread-dec").Max);
+        Assert.Equal(20, based.Limits.Single(l => l.Id == "pulse-dispatch-max").Max);
+        Assert.Contains("need a baseline of this scenario", based.Origin);
+    }
+
+    [Fact]
+    public void A_baseline_of_the_same_scenario_sets_the_spread_and_worst_limits_from_its_own_figures()
+    {
+        // Dec: p50 10.75, p99 19.15 (spread 8.4), worst 21.7. RA: p50 0.65, p99 3.9 (spread 3.25), worst 5.4.
+        var figures = new ServerFigures
+        {
+            Last = new ServerSample
+            {
+                Pulses = new PulseFigures
+                {
+                    Ra = new PulseAxisFigures { Dispatch = new Spread { P50 = 0.65, P99 = 3.9, Max = 5.4 } },
+                    Dec = new PulseAxisFigures { Dispatch = new Spread { P50 = 10.75, P99 = 19.15, Max = 21.7 } }
+                }
+            }
+        };
+        var (based, changed) = BuiltIn().WithBaseline(figures, "1-RLT0206", sameScenario: true);
+        Assert.Equal(5, changed);   // typical RA and Dec, spread RA and Dec, worst
+        Assert.Equal(9.4, based.Limits.Single(l => l.Id == "pulse-dispatch-spread-dec").Max);    // 8.4 ms plus 1 ms
+        Assert.Equal(5, based.Limits.Single(l => l.Id == "pulse-dispatch-spread-ra").Max);       // 3.25 ms is under the floor
+        Assert.Equal(23.9, based.Limits.Single(l => l.Id == "pulse-dispatch-max").Max);          // the worst of the two axes, 21.7 ms, plus 10%
+        Assert.DoesNotContain("keep their defaults", based.Origin);
     }
 
     [Theory]

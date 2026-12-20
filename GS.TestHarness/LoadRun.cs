@@ -229,7 +229,7 @@ internal static class LoadRun
             if (!TestTarget.SameDevice(clean.Target, target)) return (null, null, $"--baseline {baselineRef}: that report is of a different server or device.");
             if (limits is not null)
             {
-                var (based, changed) = clean.Load.Server is { } figures ? limits.WithBaseline(figures, clean.Reference) : (limits, 0);
+                var (based, changed) = clean.Load.Server is { } figures ? limits.WithBaseline(figures, clean.Reference, clean.Load.ScenarioId == scenario.Id) : (limits, 0);
                 if (changed == 0)
                     return (null, null, $"--baseline {baselineRef}: that run has no pulse dispatch figures from the server (the server must offer the gs.* actions, and the run must pulse).");
                 limits = based;

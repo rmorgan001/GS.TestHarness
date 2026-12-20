@@ -61,6 +61,12 @@ public sealed record LoadLimit
 
     /// <summary>When a baseline run sets this limit: it is never set above this, so a bad baseline can't make it outrageous.</summary>
     public double? BaselineMax { get; init; }
+
+    /// <summary>
+    /// True for a limit that depends on the load, not only on the server (a spread, a worst case): a baseline sets it only
+    /// when the baseline run was of the same scenario, because six guiders on one link spread more than one does.
+    /// </summary>
+    public bool BaselinePerScenario { get; init; }
 }
 
 /// <summary>A limit's verdict in a report: what was measured, against what, and whether it passed.</summary>
@@ -78,17 +84,23 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
     /// <summary>
     /// These limits with each one that has a <see cref="LoadLimit.BaselineMin"/> or <see cref="LoadLimit.BaselineMax"/> set from the same figure in a baseline run of the same server
     /// (so each axis is judged against its own normal, not one number for all), and how many were set. A figure the baseline didn't measure leaves its limit as it was.
+    /// A limit marked <see cref="LoadLimit.BaselinePerScenario"/> is set only when <paramref name="sameScenario"/> (the baseline run was of this scenario).
     /// </summary>
-    public (LoadLimitSet Set, int Changed) WithBaseline(ServerFigures baseline, string reference)
+    public (LoadLimitSet Set, int Changed) WithBaseline(ServerFigures baseline, string reference, bool sameScenario = true)
     {
         var changed = 0;
+        var left = 0;
         var limits = Limits.Select(l =>
         {
-            if (l.Figure is null || (l.BaselineMin is null && l.BaselineMax is null) || baseline.Resolve(l.Figure, 0, 0).Value is not { } measured) return l;
+            if (l.Figure is null || (l.BaselineMin is null && l.BaselineMax is null)) return l;
+            // A spread or worst case set by another scenario's run would be judged against the wrong load: it keeps its default.
+            if (l.BaselinePerScenario && !sameScenario) { left++; return l; }
+            if (baseline.Resolve(l.Figure, 0, 0).Value is not { } measured) return l;
             changed++;
             return WithBaseline(l, measured, reference);
         }).ToList();
-        return (this with { Limits = limits, Origin = changed == 0 ? Origin : $"{Origin}, typical dispatch from baseline {reference}" }, changed);
+        var note = left > 0 ? "; the spread and worst limits keep their defaults, because they need a baseline of this scenario" : "";
+        return (this with { Limits = limits, Origin = changed == 0 ? Origin : $"{Origin}, dispatch limits from baseline {reference}{note}" }, changed);
     }
 
     static LoadLimit WithBaseline(LoadLimit l, double measuredMs, string reference)
