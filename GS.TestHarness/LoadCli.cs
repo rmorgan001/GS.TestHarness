@@ -40,8 +40,8 @@ public sealed record LoadArgs
 
     public string? Compare { get; init; }
 
-    /// <summary>A saved Load report of a clean run on this same server: its typical pulse dispatch sets this run's typical dispatch limit.</summary>
-    public string? BaselineReport { get; init; }
+    /// <summary>Saved Load reports of clean runs on this same server (--baseline, once per report): their pulse dispatch figures set this run's dispatch limits. With several slots, each report sets the slot it was made on (or every slot a multi-slot report holds).</summary>
+    public IReadOnlyList<string> BaselineReports { get; init; } = [];
 
     public string? LimitsFile { get; init; }
     public string? Follow { get; init; }
@@ -129,6 +129,11 @@ public static class LoadCli
         for (var i = 0; i < allArgs.Count - 1; i++)
             if (string.Equals(allArgs[i], "--emulator", StringComparison.OrdinalIgnoreCase)) emulators.Add(allArgs[i + 1]);
 
+        // --baseline <report> may be repeated: one per slot of a multi-slot run.
+        var baselines = new List<string>();
+        for (var i = 0; i < allArgs.Count - 1; i++)
+            if (string.Equals(allArgs[i], "--baseline", StringComparison.OrdinalIgnoreCase)) baselines.Add(allArgs[i + 1]);
+
         // --camera role=name may be repeated: the cameras of a real-mount scenario (imaging1, imaging2, guide).
         var cameraText = new List<string>();
         for (var i = 0; i < allArgs.Count - 1; i++)
@@ -140,7 +145,7 @@ public static class LoadCli
         {
             Cameras = cameras,
             Scenario = scenario, Minutes = minutes, Clients = clients, Slots = slots, CpuPercent = cpu, Disk = flag("--disk"), Defender = flag("--defender"), UsbTopology = value("--usb-topology"),
-            Emulators = emulators, Compare = value("--compare"), BaselineReport = value("--baseline"), LimitsFile = value("--limits"), Follow = value("--follow")
+            Emulators = emulators, Compare = value("--compare"), BaselineReports = baselines, LimitsFile = value("--limits"), Follow = value("--follow")
         }, null);
     }
 

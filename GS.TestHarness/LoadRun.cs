@@ -83,7 +83,7 @@ internal static class LoadRun
         if (LoadGuided.SetupProblem(scenario, args.UsbTopology, args.Cameras) is { } setup) return new LoadOutcome { Failure = setup, BadOptions = true };
 
         // The limits and the run to compare with, before anything connects: a bad file or reference is refused, not found out after a long run.
-        var (limits, baseline, setupProblem) = await PrepareAsync(args, scenario, target, store);
+        var (limits, baseline, setupProblem, slotLimits) = await PrepareAsync(args, scenario, target, store, slots);
         if (setupProblem is not null) return new LoadOutcome { Failure = setupProblem, BadOptions = true };
 
         // One short connection first: who the device says it is, and the pre-motion gate, before any load client exists.
@@ -132,12 +132,22 @@ internal static class LoadRun
         var id = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6];
         var csvPath = Path.Combine(store.Folder, id + ".csv");
         using var api = ApiLinkFor(target);
+        // With several slots each slot's own server figures are read, through a control client on that slot.
+        var slotFigures = new List<SlotFigureSource>();
+        using var slotApis = new DisposeAll();
+        for (var i = 1; i < slots.Count; i++)
+        {
+            var link = ApiLinkFor(target with { ProgId = GsMountsNames.DriverFor(slots[i]) });
+            if (link is not null) slotApis.Add(link);
+            slotFigures.Add(new SlotFigureSource(slots[i], i + 1, new ServerFigureReader(link is null ? null : link.ReadAsync)));
+        }
         var engine = new LoadEngine(scenario,
             new LoadRunOptions
             {
                 Length = length, ClientScale = args.Clients ?? 1, AllowMotion = options.AllowMotion, CallTimeout = callTimeout, CsvPath = csvPath,
                 OnProgress = progress,
                 ServerFigures = new ServerFigureReader(api is null ? null : api.ReadAsync), ServerSampleInterval = SampleInterval,
+                FirstSlot = slots.Count > 1 ? slots[0] : null, SlotFigures = slotFigures,
                 Faults = emulators, Prompter = plan.Prompter,
                 OpenCamera = role => CameraDevices.Open(args.Cameras[role], callTimeout)
             },
@@ -185,7 +195,7 @@ internal static class LoadRun
         if (host.PcCpuAvg > 90 && generatorPlan.CpuPercent == 0)
             result.Notes.Add($"The PC averaged {host.PcCpuAvg:0}% CPU with no CPU load generator on: something else was using it, which will have slowed the calls.");
 
-        var report = LoadReportBuilder.Build(id, target, options, identity, started, scenario, result, limits, baseline, pc, host, generators?.Running, args.Cameras);
+        var report = LoadReportBuilder.Build(id, target, options, identity, started, scenario, result, limits, baseline, pc, host, generators?.Running, args.Cameras, slotLimits);
         if (!plan.Save) return new LoadOutcome { Report = report, Result = result };
         try
         {
@@ -202,8 +212,15 @@ internal static class LoadRun
     /// The limits file (<c>--limits</c>, else <c>limits.json</c> from the Load files) and the run to compare with (<c>--compare</c>, else the
     /// latest finished run of the same scenario on this PC and device). A problem is the options' fault.
     /// </summary>
-    internal static async Task<(LoadLimitSet? Limits, RunReport? Baseline, string? Problem)> PrepareAsync(LoadArgs args, LoadScenario scenario, TestTarget target, ReportStore store)
+    /// <summary>What a run needs before it starts: the limits, the report to compare with, what's wrong (if anything), and the limits each slot is judged by when its own baseline set them.</summary>
+    internal sealed record LoadSetup(LoadLimitSet? Limits, RunReport? Baseline, string? Problem, IReadOnlyDictionary<int, LoadLimitSet>? SlotLimits = null)
     {
+        public void Deconstruct(out LoadLimitSet? limits, out RunReport? baseline, out string? problem) => (limits, baseline, problem) = (Limits, Baseline, Problem);
+    }
+
+    internal static async Task<LoadSetup> PrepareAsync(LoadArgs args, LoadScenario scenario, TestTarget target, ReportStore store, IReadOnlyList<int>? slots = null)
+    {
+        slots ??= [];
         LoadLimitSet? limits = null;
         string? path = null, origin = "built-in";
         if (args.LimitsFile is { } given) (path, origin) = (given, "your file");
@@ -214,33 +231,53 @@ internal static class LoadRun
             try { text = await File.ReadAllTextAsync(path); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                return (null, null, $"the limits file {path} couldn't be read: {ex.Message}");
+                return new LoadSetup(null, null, $"the limits file {path} couldn't be read: {ex.Message}");
             }
             var (set, problems) = LoadLimitSet.Parse(text, Path.GetFileName(path), origin);
-            if (set is null) return (null, null, string.Join(" ", problems));
+            if (set is null) return new LoadSetup(null, null, string.Join(" ", problems));
             limits = set;
         }
 
-        // --baseline: this server's own normal sets its typical dispatch limit (a clean one-guider run of the same server).
-        if (args.BaselineReport is { } baselineRef)
+        // --baseline: this server's own normal sets its dispatch limits (a clean run of the same server; a one-guider run for the typical limits, a run of this scenario for the spread and worst).
+        // With several slots each baseline sets the slot it was made on, or every slot a multi-slot report holds, and each slot is judged by its own limits.
+        Dictionary<int, LoadLimitSet>? slotLimits = null;
+        var several = slots.Count > 1;
+        foreach (var baselineRef in args.BaselineReports)
         {
             var clean = await store.LoadAsync(baselineRef);
-            if (clean?.Load is null) return (null, null, $"--baseline {baselineRef}: there's no saved Load report with that ID or reference.");
-            if (!TestTarget.SameDevice(clean.Target, target)) return (null, null, $"--baseline {baselineRef}: that report is of a different server or device.");
-            if (limits is not null)
+            if (clean?.Load is null) return new LoadSetup(null, null, $"--baseline {baselineRef}: there's no saved Load report with that ID or reference.");
+            if (several ? clean.Target.Codebase != target.Codebase || !GsMountsNames.IsDriver(clean.Target.ProgId) : !TestTarget.SameDevice(clean.Target, target))
+                return new LoadSetup(null, null, $"--baseline {baselineRef}: that report is of a different server or device.");
+            if (limits is null) continue;
+            var sameScenario = clean.Load.ScenarioId == scenario.Id;
+            if (!several)
             {
-                var (based, changed) = clean.Load.Server is { } figures ? limits.WithBaseline(figures, clean.Reference, clean.Load.ScenarioId == scenario.Id) : (limits, 0);
+                var (based, changed) = clean.Load.Server is { } figures ? limits.WithBaseline(figures, clean.Reference, sameScenario) : (limits, 0);
                 if (changed == 0)
-                    return (null, null, $"--baseline {baselineRef}: that run has no pulse dispatch figures from the server (the server must offer the gs.* actions, and the run must pulse).");
+                    return new LoadSetup(null, null, $"--baseline {baselineRef}: that run has no pulse dispatch figures from the server (the server must offer the gs.* actions, and the run must pulse).");
                 limits = based;
+                continue;
             }
+            var bySlot = clean.Load.SlotServers.Count > 1 ? clean.Load.SlotServers.ToDictionary(s => s.Key, s => s.Value)
+                : GsMountsNames.SlotOf(clean.Target.ProgId) is { } own && clean.Load.Server is { } one ? new Dictionary<int, ServerFigures> { [own] = one } : [];
+            var set = 0;
+            foreach (var (slot, figures) in bySlot.Where(s => slots.Contains(s.Key)).OrderBy(s => s.Key))
+            {
+                slotLimits ??= [];
+                var (based, changed) = (slotLimits.GetValueOrDefault(slot) ?? limits).WithBaseline(figures, clean.Reference, sameScenario);
+                if (changed == 0) continue;
+                slotLimits[slot] = based;
+                set++;
+            }
+            if (set == 0)
+                return new LoadSetup(null, null, $"--baseline {baselineRef}: that report has no pulse dispatch figures for slot {string.Join(" or ", slots)} (the server must offer the gs.* actions, and the run must pulse on that slot).");
         }
 
         RunReport? baseline = null;
         if (args.Compare is { } reference)
         {
             baseline = await store.LoadAsync(reference);
-            if (baseline?.Load is null) return (null, null, $"--compare {reference}: there's no saved Load report with that ID or reference.");
+            if (baseline?.Load is null) return new LoadSetup(null, null, $"--compare {reference}: there's no saved Load report with that ID or reference.");
         }
         else
         {
@@ -248,7 +285,7 @@ internal static class LoadRun
                     && string.Equals(l.Machine, Environment.MachineName, StringComparison.OrdinalIgnoreCase) && TestTarget.SameDevice(r.Target, target))
                 .OrderByDescending(r => r.Started).FirstOrDefault();
         }
-        return (limits, baseline, null);
+        return new LoadSetup(limits, baseline, null, slotLimits);
     }
 
     /// <summary>
@@ -358,6 +395,13 @@ internal static class LoadRun
 
     /// <summary>For the harness's own tests: reads link figures from this instead of GS.Mounts' mount API.</summary>
     internal static Func<Task<LinkFigures?>>? ApiLinkOverride { get; set; }
+
+    private sealed class DisposeAll : IDisposable
+    {
+        private readonly List<IDisposable> _items = [];
+        public void Add(IDisposable item) => _items.Add(item);
+        public void Dispose() { foreach (var item in _items) item.Dispose(); }
+    }
 
     private sealed class ApiLink(Func<Task<LinkFigures?>> read, IDisposable? owner) : IDisposable
     {

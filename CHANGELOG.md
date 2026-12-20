@@ -7,6 +7,9 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 ## [Unreleased]
 
 ### Added
+- **A run on several slots reads each slot's own server figures, and `--baseline` sets each slot's limits.** Before, the server's figures were read only through the control client, which sits on the first slot, so a six-slot run judged slot 1 alone and said nothing about a real mount on slot 6. Now every slot gets its own control client, the report keeps each slot's figures (`SlotServers`, one "Server figures (slot N)" section each), and the server-figure limits (dispatch typical, spread and worst, health) are judged once per slot, named `id@slotN`, each against that slot's limits. `--baseline` can be given more than once: a report made on one slot sets that slot, and a report of a several-slot run sets every slot it holds from that slot's own figures. A slot with no baseline keeps the default limits. A run on one slot is as before.
+
+### Added
 - **`--baseline` also sets the spread and worst-case dispatch limits, from a baseline run of the same scenario.** Six guiders on one Sky-Watcher link spread more than one does (S3 on mount 6: Dec spread 8.4 ms, worst 21.7 ms, against 5 ms and 20 ms from one guider), so a limit set from a one-guider run would fail a fair six-guider run. The spread limits (`pulse-dispatch-spread-ra`/`-dec`, kept between 5 and 30 ms) and the worst limit (`pulse-dispatch-max`, between 20 and 60 ms) are now set from the baseline only when the baseline report is of the same scenario as the run; given another scenario's report they keep their defaults, and the limit set's origin says so. The typical limits still take any baseline of the server. A limit marked `"baselinePerScenario": true` in `limits.json` works this way.
 
 ## [1.5.02] - 2026-12-20
