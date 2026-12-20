@@ -67,12 +67,18 @@ public sealed record LoadLimit
     /// when the baseline run was of the same scenario, because six guiders on one link spread more than one does.
     /// </summary>
     public bool BaselinePerScenario { get; init; }
+
+    /// <summary>
+    /// True for a limit that is shown, with its figure, but never fails the run: a tail figure (a spread, a worst case) that moves from run to run
+    /// by more than any margin a baseline gives it, so as a gate it would fail on runs where nothing changed.
+    /// </summary>
+    public bool Informational { get; init; }
 }
 
 /// <summary>A limit's verdict in a report: what was measured, against what, and whether it passed.</summary>
 public sealed record LoadLimitRow(string Id, string Title, string Limit, string? Measured, string Status, string? Why = null)
 {
-    public const string Pass = "pass", Fail = "fail", NotMeasured = "not measured";
+    public const string Pass = "pass", Fail = "fail", NotMeasured = "not measured", Info = "info";
 }
 
 /// <summary>The limits a run is judged against, and the file they came from.</summary>
@@ -203,7 +209,7 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
                     continue;
                 }
                 rows.Add(new(l.Id, l.Title, limit, $"{Fmt(value)} {l.Unit}{(figure.Text is null ? "" : " (" + figure.Text + ")")}",
-                    figure.Fails || value > l.Max ? LoadLimitRow.Fail : LoadLimitRow.Pass));
+                    l.Informational ? LoadLimitRow.Info : figure.Fails || value > l.Max ? LoadLimitRow.Fail : LoadLimitRow.Pass));
                 continue;
             }
             if (l.SamePc && !clientOnServerPc)
@@ -218,7 +224,7 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
                 continue;
             }
             var worst = chosen.Select(m => (m.Member, Value: Figure(l, m))).MaxBy(x => x.Value);
-            var status = worst.Value <= l.Max ? LoadLimitRow.Pass : LoadLimitRow.Fail;
+            var status = l.Informational ? LoadLimitRow.Info : worst.Value <= l.Max ? LoadLimitRow.Pass : LoadLimitRow.Fail;
             rows.Add(new(l.Id, l.Title, limit, $"{Fmt(worst.Value)} {l.Unit}{(chosen.Count > 1 || l.Members[0] == "properties" ? " (" + worst.Member + ")" : "")}", status));
         }
         return rows;

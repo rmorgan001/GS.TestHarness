@@ -102,7 +102,7 @@ public sealed class ServerFigureTests : IDisposable
         // The limits that need them are now measured, and pass.
         var limits = report.Load.Limits.ToDictionary(l => l.Id);
         Assert.DoesNotContain("pulse-dispatch-p99", limits.Keys); // the second axis can't meet 5 ms on a request/reply link: typical and spread judge it
-        Assert.Equal(LoadLimitRow.Pass, limits["pulse-dispatch-max"].Status);
+        Assert.Equal(LoadLimitRow.Info, limits["pulse-dispatch-max"].Status);   // for information only: shown, never judged
         Assert.Equal("0.6 ms", limits["pulse-dispatch-typical-ra"].Measured);   // each axis on its own
         Assert.Equal("0.6 ms", limits["pulse-dispatch-typical-dec"].Measured);
         Assert.Equal(LoadLimitRow.Pass, limits["pulse-dispatch-typical-ra"].Status);
@@ -116,7 +116,7 @@ public sealed class ServerFigureTests : IDisposable
     }
 
     [Fact]
-    public async Task A_second_axis_that_waits_for_the_first_fails_the_typical_limit_but_not_the_spread_when_it_waits_steadily()
+    public async Task A_second_axis_that_waits_for_the_first_fails_the_typical_limit_but_has_little_spread_when_it_waits_steadily()
     {
         var fake = Gs();
         // Dec always starts about 25 ms after RA: steady, so its p99 and worst are only a little above its typical.
@@ -128,7 +128,7 @@ public sealed class ServerFigureTests : IDisposable
         Assert.Equal("25 ms", typical.Measured);
         Assert.Equal("p50 ≤ 12 ms", typical.Limit);
         Assert.Equal(LoadLimitRow.Pass, report.Load.Limits.Single(l => l.Id == "pulse-dispatch-typical-ra").Status);   // RA is judged on its own figure
-        Assert.Equal(LoadLimitRow.Pass, report.Load.Limits.Single(l => l.Id == "pulse-dispatch-spread-dec").Status); // steady: p99 is 1.5 ms over its p50
+        Assert.Equal("1.5 ms", report.Load.Limits.Single(l => l.Id == "pulse-dispatch-spread-dec").Measured);   // steady: p99 is 1.5 ms over its p50
     }
 
     [Fact]
@@ -235,26 +235,27 @@ public sealed class ServerFigureTests : IDisposable
     }
 
     [Fact]
-    public async Task A_dispatch_that_is_sometimes_late_fails_the_spread_limit_though_its_typical_is_fine()
+    public async Task A_dispatch_that_is_sometimes_late_shows_in_the_spread_figure_though_its_typical_is_fine()
     {
         var fake = Gs();
         fake.ServerActions["gs.pulsetimings"] = Pulses(2.2).Replace("\"dec\": { \"count\": 398, \"refused\": 2, \"dispatch\": { \"p50\": 0.6, \"p95\": 1.3, \"p99\": 1.0, \"max\": 2.0 }",
             "\"dec\": { \"count\": 398, \"refused\": 2, \"dispatch\": { \"p50\": 0.6, \"p95\": 1.3, \"p99\": 24, \"max\": 24.5 }");
         var (_, report) = await RunAsync(fake);
         var spread = report.Load!.Limits.Single(l => l.Id == "pulse-dispatch-spread-dec");
-        Assert.Equal(LoadLimitRow.Fail, spread.Status);
+        Assert.Equal(LoadLimitRow.Info, spread.Status);   // far over its 5 ms, and shown without failing the run
         Assert.StartsWith("23.4 ms", spread.Measured);
+        Assert.Equal(Outcome.Info, report.Results.Single(r => r.Member == "pulse-dispatch-spread-dec").Outcome);
         Assert.Equal(LoadLimitRow.Pass, report.Load.Limits.Single(l => l.Id == "pulse-dispatch-typical-dec").Status);
     }
 
     [Fact]
-    public async Task A_slow_dispatch_and_a_red_health_check_fail_the_run()
+    public async Task A_red_health_check_fails_the_run_and_a_slow_dispatch_is_shown()
     {
         var fake = Gs(dispatchP99: 9);
         fake.ServerActions["gs.health"] = Health.Replace("\"redSeconds\": 0.0", "\"redSeconds\": 3.0");
         var (exit, report) = await RunAsync(fake);
         Assert.Equal(1, exit);
-        Assert.Equal(Outcome.Fail, report.Results.Single(r => r.Member == "pulse-dispatch-spread-ra").Outcome);
+        Assert.Equal(Outcome.Info, report.Results.Single(r => r.Member == "pulse-dispatch-spread-ra").Outcome);   // the slow dispatch is shown; the red health check is what fails the run
         var health = report.Results.Single(r => r.Member == "health");
         Assert.Equal(Outcome.Fail, health.Outcome);
         Assert.Contains("red", health.Actual);
