@@ -93,21 +93,21 @@ public sealed class LoadTierTests : IDisposable
     [Fact]
     public void The_cause_is_the_stage_that_waited_longest()
     {
-        Assert.Equal(LoadCause.LockWait, LoadTiers.Analyse(Summary(Pulses(200, 0.5, 205)), "pulse-dispatch-p99").Name);
-        Assert.Equal(LoadCause.ThreadWake, LoadTiers.Analyse(Summary(Pulses(0.3, 40, 41)), "pulse-dispatch-p99").Name);
+        Assert.Equal(LoadCause.LockWait, LoadTiers.Analyse(Summary(Pulses(200, 0.5, 205)), "pulse-dispatch-spread-ra").Name);
+        Assert.Equal(LoadCause.ThreadWake, LoadTiers.Analyse(Summary(Pulses(0.3, 40, 41)), "pulse-dispatch-spread-ra").Name);
         var gc = Process.Replace("\"gcPauseMsMax\": 1.8", "\"gcPauseMsMax\": 60");
-        Assert.Equal(LoadCause.Gc, LoadTiers.Analyse(Summary(Pulses(0.3, 0.5, 61), gc), "pulse-dispatch-p99").Name);
-        var cause = LoadTiers.Analyse(Summary(Pulses(0.3, 0.5, 8)), "pulse-dispatch-p99");
+        Assert.Equal(LoadCause.Gc, LoadTiers.Analyse(Summary(Pulses(0.3, 0.5, 61), gc), "pulse-dispatch-spread-ra").Name);
+        var cause = LoadTiers.Analyse(Summary(Pulses(0.3, 0.5, 8)), "pulse-dispatch-spread-ra");
         Assert.Equal(LoadCause.Unknown, cause.Name);
         Assert.False(cause.Found);
-        Assert.Contains("lock", LoadTiers.Analyse(Summary(Pulses(200, 0.5, 205)), "pulse-dispatch-p99").Fix);
+        Assert.Contains("lock", LoadTiers.Analyse(Summary(Pulses(200, 0.5, 205)), "pulse-dispatch-spread-ra").Fix);
     }
 
     [Fact]
     public void A_busy_PC_is_the_cause_when_no_stage_waited_and_a_server_without_figures_says_so()
     {
         var host = new HostFigures { PcCpuAvg = 96, ServerCpuAvg = 40 };
-        Assert.Equal(LoadCause.Cpu, LoadTiers.Analyse(Summary(Pulses(0.3, 0.5, 6), host: host), "pulse-dispatch-p99").Name);
+        Assert.Equal(LoadCause.Cpu, LoadTiers.Analyse(Summary(Pulses(0.3, 0.5, 6), host: host), "pulse-dispatch-spread-ra").Name);
         var none = LoadTiers.Analyse(new LoadSummary(), "property-get");
         Assert.Equal(LoadCause.Unknown, none.Name);
         Assert.Contains("no figures", none.Evidence);
@@ -131,7 +131,7 @@ public sealed class LoadTierTests : IDisposable
         Assert.Equal(1, await RunAsync(fake, new LoadArgs { Scenario = "T" }));
         var first = Assert.Single(await Store.ListAsync());
         Assert.Equal("1-RLT0001", first.Reference);
-        Assert.Contains(first.Results, r => r.Id == "Load.Limit" && r.Member == "pulse-dispatch-p99" && r.Outcome == Outcome.Fail);
+        Assert.Contains(first.Results, r => r.Id == "Load.Limit" && r.Member == "pulse-dispatch-spread-ra" && r.Outcome == Outcome.Fail);
         Assert.Equal(2, LoadTiers.Next(first)!.Tier);
 
         // Tier 2.
@@ -140,7 +140,7 @@ public sealed class LoadTierTests : IDisposable
         Assert.Equal(2, second.Options.Tier);
         Assert.Equal("1-RLT0001", second.FollowsUpReference);
         Assert.Equal("F-pulse", second.Load!.ScenarioId);
-        var diagnosis = Assert.Single(second.Results, r => r.Id == "Load.Diagnose" && r.Member == "pulse-dispatch-p99");
+        var diagnosis = Assert.Single(second.Results, r => r.Id == "Load.Diagnose" && r.Member == "pulse-dispatch-spread-ra");
         Assert.Equal(Outcome.Fail, diagnosis.Outcome);
         Assert.Equal(LoadCause.LockWait, LoadTiers.CauseOf(diagnosis));
         Assert.Contains("200", diagnosis.Message);
@@ -156,7 +156,7 @@ public sealed class LoadTierTests : IDisposable
         var third = (await Store.LoadAsync("3-RLT0003"))!;
         Assert.Equal("T", third.Load!.ScenarioId);
         Assert.Equal("2-RLT0002", third.FollowsUpReference);
-        var confirm = Assert.Single(third.Results, r => r.Id == "Load.Confirm" && r.Member == "pulse-dispatch-p99");
+        var confirm = Assert.Single(third.Results, r => r.Id == "Load.Confirm" && r.Member == "pulse-dispatch-spread-ra");
         Assert.Equal(Outcome.Fail, confirm.Outcome);
         Assert.Contains("Confirmed: lock wait", confirm.Message);
         Assert.Contains("3 of 3 runs failed", confirm.Message);

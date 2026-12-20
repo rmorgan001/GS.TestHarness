@@ -134,8 +134,14 @@ public sealed record ServerFigures
             var values = new[] { Last?.Pulses?.Ra, Last?.Pulses?.Dec }.Where(a => a is not null).Select(a => pick(a!)).Where(v => v is not null).Select(v => v!.Value).ToList();
             return values.Count == 0 ? FigureResult.None($"the server reported no {what}") : FigureResult.Of(values.Max());
         }
+        static FigureResult One(PulseAxisFigures? axis, Func<PulseAxisFigures, double?> pick, string what)
+            => axis is not null && pick(axis) is { } v ? FigureResult.Of(v) : FigureResult.None($"the server reported no {what}");
         switch (figure)
         {
+            case "pulseDispatchP50Ra": return One(Last?.Pulses?.Ra, a => a.Dispatch?.P50, "RA pulse dispatch figure");
+            case "pulseDispatchP50Dec": return One(Last?.Pulses?.Dec, a => a.Dispatch?.P50, "Dec pulse dispatch figure");
+            case "pulseDispatchSpreadRa": return One(Last?.Pulses?.Ra, a => a.Dispatch is { } d ? d.P99 - d.P50 : null, "RA pulse dispatch figure");
+            case "pulseDispatchSpreadDec": return One(Last?.Pulses?.Dec, a => a.Dispatch is { } d ? d.P99 - d.P50 : null, "Dec pulse dispatch figure");
             case "pulseDispatchP50": return Axes(a => a.Dispatch?.P50, "pulse dispatch figure");
             case "pulseDispatchSpread": return Axes(a => a.Dispatch is { } d ? d.P99 - d.P50 : null, "pulse dispatch figure");
             case "pulseDispatchP99": return Axes(a => a.Dispatch?.P99, "pulse dispatch figure");

@@ -227,9 +227,13 @@ internal static class LoadRun
             var clean = await store.LoadAsync(baselineRef);
             if (clean?.Load is null) return (null, null, $"--baseline {baselineRef}: there's no saved Load report with that ID or reference.");
             if (!TestTarget.SameDevice(clean.Target, target)) return (null, null, $"--baseline {baselineRef}: that report is of a different server or device.");
-            if (LoadLimitSet.TypicalDispatchOf(clean.Load.Server) is not { } typical)
-                return (null, null, $"--baseline {baselineRef}: that run has no pulse dispatch figures from the server (the server must offer the gs.* actions, and the run must pulse).");
-            limits = limits?.WithBaseline(typical, clean.Reference);
+            if (limits is not null)
+            {
+                var (based, changed) = clean.Load.Server is { } figures ? limits.WithBaseline(figures, clean.Reference) : (limits, 0);
+                if (changed == 0)
+                    return (null, null, $"--baseline {baselineRef}: that run has no pulse dispatch figures from the server (the server must offer the gs.* actions, and the run must pulse).");
+                limits = based;
+            }
         }
 
         RunReport? baseline = null;
