@@ -68,7 +68,7 @@ public class LoadCliTests
         Assert.True(args.Disk);
         Assert.True(args.Defender);
         Assert.Equal("hub1", args.UsbTopology);
-        Assert.Equal("1-RLT0200", args.BaselineReport);
+        Assert.Equal(["1-RLT0200"], args.BaselineReports);
         Assert.Equal(["COM11:COM12", "COM13:COM14"], args.Emulators);
         Assert.Equal("1-RLT0004", args.Compare);
     }

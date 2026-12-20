@@ -147,6 +147,29 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
         return problems.Count > 0 ? (null, problems) : (new LoadLimitSet(limits, file, origin), []);
     }
 
+    /// <summary>The limits judged slot by slot: a limit read from the server's own figures, which differ from slot to slot.</summary>
+    static bool IsPerSlot(LoadLimit l) => l.Figure is not null && l.Source is "server" or "health";
+
+    /// <summary>
+    /// <paramref name="common"/> (the rows from <see cref="Evaluate"/>) with each server-figure limit judged once for every slot, against that slot's own figures and
+    /// its own limit set (<paramref name="slotLimits"/>, set from that slot's baseline, else these limits): its row is named for the slot (<c>id@slot6</c>).
+    /// </summary>
+    public List<LoadLimitRow> PerSlot(List<LoadLimitRow> common, string scenarioId, IReadOnlyList<LoadMemberRow> members, bool clientOnServerPc,
+        IReadOnlyDictionary<int, ServerFigures> servers, IReadOnlyDictionary<int, LoadLimitSet>? slotLimits, double runSeconds, HostFigures? host, EmulatorFigures? emulator)
+    {
+        var perSlot = Limits.Where(IsPerSlot).Select(l => l.Id).ToHashSet();
+        var bySlot = servers.OrderBy(s => s.Key).Select(s => (Slot: s.Key,
+            Rows: (slotLimits?.GetValueOrDefault(s.Key) ?? this).Evaluate(scenarioId, members, clientOnServerPc, s.Value, runSeconds, host, emulator).ToDictionary(r => r.Id))).ToList();
+        var rows = new List<LoadLimitRow>();
+        foreach (var row in common)
+        {
+            if (!perSlot.Contains(row.Id)) { rows.Add(row); continue; }
+            foreach (var (slot, slotRows) in bySlot)
+                if (slotRows.GetValueOrDefault(row.Id) is { } r) rows.Add(r with { Id = $"{r.Id}@slot{slot}", Title = $"{r.Title}, slot {slot}" });
+        }
+        return rows;
+    }
+
     /// <summary>Judges a run: one row for every limit that applies to the scenario.</summary>
     public List<LoadLimitRow> Evaluate(string scenarioId, IReadOnlyList<LoadMemberRow> members, bool clientOnServerPc, ServerFigures? server = null, double runSeconds = 0, HostFigures? host = null, EmulatorFigures? emulator = null)
     {

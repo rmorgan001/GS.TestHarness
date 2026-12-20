@@ -142,16 +142,86 @@ public sealed class ServerFigureTests : IDisposable
         var target = report.Target;
         var scenario = LoadScenarios.Parse(Scenario).Scenario!;
 
-        var (limits, _, problem) = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReport = report.Reference }, scenario, target, store);
+        var (limits, _, problem) = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReports = [report.Reference] }, scenario, target, store);
         Assert.Null(problem);
         Assert.Equal(11.9, limits!.Limits.Single(l => l.Id == "pulse-dispatch-typical-dec").Max);   // 10.75 ms, plus 10%
         Assert.Equal(5, limits.Limits.Single(l => l.Id == "pulse-dispatch-typical-ra").Max);        // RA's 0.6 ms is under the floor
 
-        var (_, _, missing) = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReport = "1-RLT9999" }, scenario, target, store);
+        var (_, _, missing) = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReports = ["1-RLT9999"] }, scenario, target, store);
         Assert.Contains("no saved Load report", missing);
         var elsewhere = new TestTarget { Codebase = Codebase.GSServer, ProgId = "ASCOM.Other.Telescope" };
-        var (_, _, different) = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReport = report.Reference }, scenario, elsewhere, store);
+        var (_, _, different) = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReports = [report.Reference] }, scenario, elsewhere, store);
         Assert.Contains("different server", different);
+    }
+
+    private const string DecP50 = "\"dec\": { \"count\": 398, \"refused\": 2, \"dispatch\": { \"p50\": 0.6, \"p95\": 1.3, \"p99\": 1.0, \"max\": 2.0 }";
+
+    private static FakeTelescope GsWithDec(double p50)
+    {
+        var fake = Gs();
+        fake.ServerActions["gs.pulsetimings"] = Pulses(2.2).Replace(DecP50, $"\"dec\": {{ \"count\": 398, \"refused\": 2, \"dispatch\": {{ \"p50\": {p50}, \"p95\": {p50 + 0.5}, \"p99\": {p50 + 1}, \"max\": {p50 + 1.5} }}");
+        return fake;
+    }
+
+    /// <summary>A run on slots 1 and 2 of GS.Mounts, each slot a different fake mount (its progid picks it).</summary>
+    private async Task<RunReport> RunSlotsAsync(FakeTelescope slot1, FakeTelescope slot2)
+    {
+        var store = new ReportStore(Path.Combine(_folder, "Reports"));
+        var number = 0;
+        LoadRun.ApiLinkOverride = () => Task.FromResult<LinkFigures?>(null);
+        LoadRun.OpenOverride = (target, _) => Task.FromResult<ITimedTelescopeSession>(
+            new DirectSession(target.ProgId.Contains("Mount2") ? slot2 : slot1, Interlocked.Increment(ref number)));
+        LoadRun.SampleInterval = TimeSpan.FromSeconds(1);
+        var scenario = LoadScenarios.Parse(Scenario).Scenario! with { Minutes = 2.5 / 60 };
+        var target = new TestTarget { Codebase = Codebase.GSMounts, ProgId = "ASCOM.GS.Mount1.Telescope" };
+        await LoadRun.RunAsync(target, Codebase.GSMounts, new RunOptions { CallTimeoutSeconds = 5 }, new LoadArgs { Scenario = "T", Slots = [1, 2] }, scenario, store, null, GateDecision.Stop);
+        return Assert.Single(await store.ListAsync());
+    }
+
+    [Fact]
+    public async Task A_run_on_several_slots_reads_each_slots_own_figures_and_judges_each_slot_on_its_own()
+    {
+        var report = await RunSlotsAsync(GsWithDec(0.6), GsWithDec(25));   // slot 2's Dec dispatch is typically 25 ms
+        Assert.Equal([1, 2], report.Load!.SlotServers.Keys.Order());
+        Assert.Equal(0.6, report.Load.SlotServers[1].Last!.Pulses!.Dec!.Dispatch!.P50);
+        Assert.Equal(25, report.Load.SlotServers[2].Last!.Pulses!.Dec!.Dispatch!.P50);
+        var limits = report.Load.Limits.ToDictionary(l => l.Id);
+        Assert.DoesNotContain("pulse-dispatch-typical-dec", limits.Keys);   // judged by slot, not once
+        Assert.Equal(LoadLimitRow.Pass, limits["pulse-dispatch-typical-dec@slot1"].Status);
+        Assert.Equal(LoadLimitRow.Fail, limits["pulse-dispatch-typical-dec@slot2"].Status);
+        Assert.Contains("slot 2", limits["pulse-dispatch-typical-dec@slot2"].Title);
+        Assert.Equal(LoadLimitRow.Fail, report.Load.Limits.Single(l => l.Id == "pulse-dispatch-typical-dec@slot2").Status);
+        var markdown = ReportStore.ToMarkdown(report);
+        Assert.Contains("Server figures (slot 1, gs.* actions)", markdown);
+        Assert.Contains("Server figures (slot 2, gs.* actions)", markdown);
+    }
+
+    [Fact]
+    public async Task A_baseline_of_a_several_slot_run_sets_each_slots_limits_from_that_slots_own_figures()
+    {
+        var report = await RunSlotsAsync(GsWithDec(0.6), GsWithDec(15));
+        var store = new ReportStore(Path.Combine(_folder, "Reports"));
+        var scenario = LoadScenarios.Parse(Scenario).Scenario!;
+        var setup = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReports = [report.Reference] }, scenario, report.Target, store, [1, 2]);
+        Assert.Null(setup.Problem);
+        Assert.Equal(5, setup.SlotLimits![1].Limits.Single(l => l.Id == "pulse-dispatch-typical-dec").Max);      // 0.6 ms: the floor
+        Assert.Equal(16.5, setup.SlotLimits[2].Limits.Single(l => l.Id == "pulse-dispatch-typical-dec").Max);    // 15 ms plus 10%
+        Assert.Equal(12, setup.Limits!.Limits.Single(l => l.Id == "pulse-dispatch-typical-dec").Max);             // the shared limits are as they were
+        Assert.Equal(LoadLimitRow.Fail, report.Load!.Limits.Single(l => l.Id == "pulse-dispatch-typical-dec@slot2").Status);   // the run itself, judged by the default 12 ms, fails on slot 2
+    }
+
+    [Fact]
+    public async Task A_single_slot_baseline_sets_only_its_own_slot_and_one_with_no_slot_to_set_is_refused()
+    {
+        var (_, one) = await RunAsync(GsWithDec(15), new TestTarget { Codebase = Codebase.GSMounts, ProgId = "ASCOM.GS.Mount2.Telescope" });
+        var store = new ReportStore(Path.Combine(_folder, "Reports"));
+        var scenario = LoadScenarios.Parse(Scenario).Scenario!;
+        var target = new TestTarget { Codebase = Codebase.GSMounts, ProgId = "ASCOM.GS.Mount1.Telescope" };
+        var setup = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReports = [one.Reference] }, scenario, target, store, [1, 2]);
+        Assert.Null(setup.Problem);
+        Assert.Equal([2], setup.SlotLimits!.Keys);   // the report was made on slot 2
+        var elsewhere = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReports = [one.Reference] }, scenario, target, store, [3, 4]);
+        Assert.Contains("no pulse dispatch figures for slot", elsewhere.Problem);
     }
 
     [Fact]
@@ -159,7 +229,7 @@ public sealed class ServerFigureTests : IDisposable
     {
         var (_, report) = await RunAsync(new FakeTelescope()); // no gs.* actions
         var store = new ReportStore(Path.Combine(_folder, "Reports"));
-        var (_, _, problem) = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReport = report.Reference },
+        var (_, _, problem) = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReports = [report.Reference] },
             LoadScenarios.Parse(Scenario).Scenario!, report.Target, store);
         Assert.Contains("no pulse dispatch figures", problem);
     }

@@ -67,6 +67,9 @@ public sealed record LoadSummary
     /// <summary>What the server reported about itself (null: the run didn't ask).</summary>
     public ServerFigures? Server { get; init; }
 
+    /// <summary>Each slot's server figures, by slot, when the run used more than one slot; empty otherwise.</summary>
+    public Dictionary<int, ServerFigures> SlotServers { get; init; } = [];
+
     /// <summary>The prompts of a guided run and when each was shown and done.</summary>
     public List<LoadPromptRecord> Prompts { get; init; } = [];
 
@@ -115,6 +118,7 @@ public static class LoadReportBuilder
         HarnessLateMax = run.HarnessLate.MaxMs,
         Notes = run.Notes,
         Server = run.Server,
+        SlotServers = new(run.SlotServers),
         Emulator = run.Emulator,
         Prompts = [.. run.Prompts.OrderBy(p => p.ShownSeconds)],
         Outages = run.Outages,
@@ -125,7 +129,8 @@ public static class LoadReportBuilder
     /// <summary>The report of a run. Its findings are what can be said without the limits (the next build step): a run that was too late, calls that failed, calls that hung.</summary>
     public static RunReport Build(string id, TestTarget target, RunOptions options, DeviceIdentity identity, DateTimeOffset started,
         LoadScenario scenario, LoadRunResult run, LoadLimitSet? limits = null, RunReport? baseline = null,
-        PcInfo? pc = null, HostFigures? host = null, IReadOnlyList<string>? generators = null, IReadOnlyDictionary<string, string>? cameras = null)
+        PcInfo? pc = null, HostFigures? host = null, IReadOnlyList<string>? generators = null, IReadOnlyDictionary<string, string>? cameras = null,
+        IReadOnlyDictionary<int, LoadLimitSet>? slotLimits = null)
     {
         var results = new List<CheckResult>();
         CheckResult Make(string testId, string member, Outcome outcome, string message, string? expected = null, string? actual = null, string? fix = null)
@@ -165,6 +170,8 @@ public static class LoadReportBuilder
         if (limits is not null)
         {
             var rows = limits.Evaluate(scenario.Id, summary.Members, LoadLimitSet.IsSamePc(target), summary.Server, summary.Seconds, host, summary.Emulator);
+            if (summary.SlotServers.Count > 1)
+                rows = limits.PerSlot(rows, scenario.Id, summary.Members, LoadLimitSet.IsSamePc(target), summary.SlotServers, slotLimits, summary.Seconds, host, summary.Emulator);
             foreach (var row in rows)
             {
                 var outcome = row.Status switch { LoadLimitRow.Pass => Outcome.Pass, LoadLimitRow.Fail => Outcome.Fail, _ => Outcome.Skipped };
@@ -246,10 +253,10 @@ public static class LoadReportBuilder
         foreach (var n in e.Notes) sb.AppendLine($"- {n}");
     }
 
-    private static void AppendServer(System.Text.StringBuilder sb, ServerFigures server)
+    private static void AppendServer(System.Text.StringBuilder sb, ServerFigures server, string? slot = null)
     {
         string F(double? v) => v is { } x ? x.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) : "–";
-        sb.AppendLine().AppendLine($"### Server figures ({server.Source})").AppendLine();
+        sb.AppendLine().AppendLine($"### Server figures ({(slot is null ? "" : slot + ", ")}{server.Source})").AppendLine();
         foreach (var n in server.Notes) sb.AppendLine($"> {n}").AppendLine();
         if (server.Last?.Link is { } link)
         {
@@ -344,7 +351,9 @@ public static class LoadReportBuilder
         }
         if (load.Cameras.Count > 0) sb.AppendLine().AppendLine("Cameras: " + string.Join("; ", load.Cameras.Select(c => $"{c.Key} = {c.Value}")));
         if (load.Emulator is { } emulator) AppendEmulator(sb, emulator);
-        if (load.Server is { } server) AppendServer(sb, server);
+        if (load.SlotServers.Count > 1)
+            foreach (var (slot, figures) in load.SlotServers.OrderBy(s => s.Key)) AppendServer(sb, figures, $"slot {slot}");
+        else if (load.Server is { } server) AppendServer(sb, server);
         if (load.CsvFile is not null) sb.AppendLine().AppendLine($"Every call ({load.CsvRows:N0} rows): `{load.CsvFile}` in the reports folder.");
     }
 }

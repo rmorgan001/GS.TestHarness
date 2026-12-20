@@ -115,6 +115,9 @@ public sealed class LoadRunResult
     /// <summary>What the server reported about itself (null: not asked).</summary>
     public ServerFigures? Server { get; set; }
 
+    /// <summary>What each slot's server reported, when the run used more than one slot (the first slot's is also <see cref="Server"/>); empty for one slot.</summary>
+    public Dictionary<int, ServerFigures> SlotServers { get; } = [];
+
     public string? CsvPath { get; set; }
     public long CsvRows { get; set; }
 }

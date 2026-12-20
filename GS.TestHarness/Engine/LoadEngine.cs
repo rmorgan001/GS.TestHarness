@@ -52,6 +52,12 @@ public sealed record LoadRunOptions
 
     public TimeSpan ServerSampleInterval { get; init; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>The slot <see cref="ServerFigures"/> reads (the control client's), when the run uses more than one slot.</summary>
+    public int? FirstSlot { get; init; }
+
+    /// <summary>The other slots' figures, each read through its own control client (<see cref="SlotFigureSource.ControlNumber"/> opens a connection to that slot).</summary>
+    public IReadOnlyList<SlotFigureSource> SlotFigures { get; init; } = [];
+
     /// <summary>The mount emulator's faults, set off at the times the scenario's slowreply, silence, badreply and unplug events give; null where there is no emulator.</summary>
     public IEmulatorFaults? Faults { get; init; }
 
@@ -87,6 +93,9 @@ public interface ILoadFaultInjector
 /// and timed from inside (<see cref="ITimedTelescopeSession"/>), against when each was due. If the harness itself falls behind its
 /// schedule, the run says so (<see cref="LoadRunResult.HarnessOverloaded"/>) rather than blaming the server.
 /// </summary>
+/// <summary>One more slot's server figures: the slot, the number of the connection that reads them, and the reader.</summary>
+public sealed record SlotFigureSource(int Slot, int ControlNumber, IServerFigureSource Source);
+
 public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
     Func<LoadClient, int, Task<ITimedTelescopeSession>> openSession /* the client's kind, and its connection number */)
 {
@@ -123,6 +132,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         var clients = new List<ClientRun>();
         var cameras = new List<CameraRun>();
         ITimedTelescopeSession? control = null;
+        var extraControls = new List<(SlotFigureSource Slot, ITimedTelescopeSession Session)>();
         (bool Tracking, bool Known) startTracking = default;
         CsvSink? csv = options.CsvPath is { } path ? new CsvSink(path) : null;
         using var timer = new HighResolutionTimer();
@@ -137,6 +147,21 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             {
                 try { await figures.BeginAsync(control, options.CallTimeout); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { result.Notes.Add($"The server's figures couldn't be started: {AscomError.Describe(ex)}."); }
+            }
+
+            // A control client for each other slot, to read its figures: the server's figures differ from slot to slot.
+            foreach (var slot in options.SlotFigures)
+            {
+                try
+                {
+                    var extra = await OpenAndConnectAsync(new LoadClient { Name = "control" }, slot.ControlNumber);
+                    extraControls.Add((slot, extra));
+                    await slot.Source.BeginAsync(extra, options.CallTimeout);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    result.Notes.Add($"Slot {slot.Slot}'s figures couldn't be started: {AscomError.Describe(ex)}.");
+                }
             }
 
             var number = 1; // each connection's own number (0 is the control client's)
@@ -208,6 +233,8 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                     {
                         await Task.Delay(options.ServerSampleInterval, finished.Token);
                         await options.ServerFigures.SampleAsync(control, options.CallTimeout, clock.Elapsed.TotalSeconds);
+                        foreach (var (slot, session) in extraControls)
+                            await slot.Source.SampleAsync(session, options.CallTimeout, clock.Elapsed.TotalSeconds);
                     }
                 }
                 catch (OperationCanceledException) { }
@@ -225,8 +252,18 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                 {
                     await last.SampleAsync(control, options.CallTimeout, clock.Elapsed.TotalSeconds);
                     result.Server = last.Result();
+                    if (options.FirstSlot is { } first && extraControls.Count > 0) result.SlotServers[first] = result.Server;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { result.Notes.Add($"The server's figures couldn't be read at the end: {AscomError.Describe(ex)}."); }
+            }
+            foreach (var (slot, session) in extraControls)
+            {
+                try
+                {
+                    await slot.Source.SampleAsync(session, options.CallTimeout, clock.Elapsed.TotalSeconds);
+                    result.SlotServers[slot.Slot] = slot.Source.Result();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { result.Notes.Add($"Slot {slot.Slot}'s figures couldn't be read at the end: {AscomError.Describe(ex)}."); }
             }
             result.Seconds = clock.Elapsed.TotalSeconds - 0.05;
             result.Cancelled = token.IsCancellationRequested;
@@ -235,7 +272,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         }
         finally
         {
-            await CleanUpAsync(result, clients, control, startTracking);
+            await CleanUpAsync(result, clients, control, startTracking, [.. extraControls.Select(e => e.Session)]);
             if (csv is not null)
             {
                 result.CsvRows = await csv.CloseAsync();
@@ -474,7 +511,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         }
     }
 
-    private async Task CleanUpAsync(LoadRunResult result, List<ClientRun> clients, ITimedTelescopeSession? control, (bool Tracking, bool Known) startTracking)
+    private async Task CleanUpAsync(LoadRunResult result, List<ClientRun> clients, ITimedTelescopeSession? control, (bool Tracking, bool Known) startTracking, IReadOnlyList<ITimedTelescopeSession> extraControls)
     {
         if (control is not null)
         {
@@ -507,7 +544,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                 result.Notes.Add($"Tracking couldn't be turned back off after {client.Spec.Name} {client.Instance + 1}: {AscomError.Describe(ex)}. Check the mount.");
             }
         }
-        foreach (var session in clients.Select(c => c.Session).Concat(control is null ? [] : [control]))
+        foreach (var session in clients.Select(c => c.Session).Concat(control is null ? [] : [control]).Concat(extraControls))
         {
             try { await session.ReleaseAsync(TimeSpan.FromSeconds(30)); }
             catch (Exception ex) { result.Notes.Add($"A client couldn't be released: {AscomError.Describe(ex)}."); }
