@@ -89,21 +89,38 @@ public sealed class LoadReportTests : IDisposable
     [Fact]
     public async Task Calls_that_fail_make_a_failed_report_and_exit_1()
     {
-        // The pulses are refused: tracking is off and the mount says it can't be turned on (a run turns it on when it can),
-        // so every PulseGuide raises InvalidOperationException.
+        // Every PulseGuide fails with a driver error: a real failure, not a refusal.
+        var (exit, store, markdown) = await RunAsync(new FakeTelescope(Defect.PulseGuideFails));
+        Assert.Equal(1, exit);
+        var report = Assert.Single(await store.ListAsync());
+        var failed = Assert.Single(report.Results, r => r.Outcome == Outcome.Fail);
+        Assert.Equal(("Load.Errors", "PulseGuide"), (failed.Id, failed.Member));
+        Assert.Contains("DriverException", failed.Actual);
+        Assert.Contains("Errors:", markdown);
+    }
+
+    [Fact]
+    public async Task Pulses_the_mount_refuses_are_counted_as_refused_not_as_errors_and_are_left_out_of_the_timings()
+    {
+        // ASCOM lets PulseGuide refuse with InvalidOperationException (slewing, not tracking, or a pulse already running).
+        // Here tracking is off and can't be turned on, so every pulse is refused.
         var fake = new FakeTelescope(Defect.TrackingSetWhenCantSet);
         await using (var setup = new DirectSession(fake, 90))
         {
             await setup.ConnectClientAsync(TimeSpan.FromSeconds(5));
             await setup.RunAsync(t => t.Tracking = false, TimeSpan.FromSeconds(5));
         }
-        var (exit, store, markdown) = await RunAsync(fake);
-        Assert.Equal(1, exit);
+        var (exit, store, _) = await RunAsync(fake);
         var report = Assert.Single(await store.ListAsync());
-        var failed = Assert.Single(report.Results, r => r.Outcome == Outcome.Fail);
-        Assert.Equal(("Load.Errors", "PulseGuide"), (failed.Id, failed.Member));
-        Assert.Contains("InvalidOperationException", failed.Actual);
-        Assert.Contains("Errors:", markdown);
+        Assert.True(exit == 0, string.Join("; ", report.Results.Where(r => r.Outcome is Outcome.Fail or Outcome.Error).Select(r => $"{r.Id} {r.Member}: {r.Message}")));
+        Assert.DoesNotContain(report.Results, r => r.Id == "Load.Errors");
+        var info = Assert.Single(report.Results, r => r.Id == "Load.Refused");
+        Assert.Equal(("PulseGuide", Outcome.Info), (info.Member, info.Outcome));
+        Assert.Contains("not tracking", info.Actual);
+        var row = report.Load!.Members.Single(m => m.Member == "PulseGuide");
+        Assert.True(row.Refused > 0);
+        Assert.Equal(0, row.Errors);
+        Assert.Equal(0, row.ServiceP99);   // a refusal isn't a pulse start, so it isn't timed with the pulses that were made
     }
 
     [Fact]

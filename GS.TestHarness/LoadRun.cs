@@ -316,7 +316,7 @@ internal static class LoadRun
 
             Console.WriteLine();
             foreach (var member in result.Members.Values.OrderBy(x => x.Member, StringComparer.Ordinal))
-                Console.WriteLine($"  {member.Member,-26} {member.Calls,8:N0} calls, service p99 {member.Service.Percentile(99):0.0#} ms (max {member.Service.MaxMs:0.0#}), errors {member.Errors:N0}");
+                Console.WriteLine($"  {member.Member,-26} {member.Calls,8:N0} calls, service p99 {member.Service.Percentile(99):0.0#} ms (max {member.Service.MaxMs:0.0#}), errors {member.Errors:N0}{(member.Refused > 0 ? $", refused {member.Refused:N0}" : "")}");
             foreach (var n in result.Notes) Console.WriteLine($"  note: {n}");
             if (result.HarnessOverloaded) Console.Error.WriteLine($"Harness overloaded: {result.OverloadReason}");
             foreach (var limit in result.Members.Count > 0 ? report.Load!.Limits : [])

@@ -14,6 +14,7 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ### Changed
 - **The PulseGuide call limit is now p99 ≤ 100 ms (was 15 ms).** A PulseGuide call returns once the mount's start reply arrives, so it includes the serial link; on the simulator it takes about 25 ms. The server's own dispatch time is judged by the typical and spread limits.
+- **A PulseGuide the mount refuses is counted as refused, not as an error.** ASCOM lets PulseGuide raise InvalidOperationException when the pulse can't be effected: the mount is slewing or not tracking, or a pulse is already running. Such a call is now counted as refused (the report has a `Load.Refused` finding with the first message, and the console line ends `refused N`), no longer fails the run, and is left out of the PulseGuide timings. A call that fails any other way, or hangs, is still an error. The harness can't tell a refusal ASCOM allows from one that points at a bug: read the message.
 
 ### Removed
 - **The fixed dispatch p99 ≤ 5 ms limit** (`pulse-dispatch-p99`). On a request/reply link the second axis of a guide cycle can't meet it. The typical and spread limits together bound p99 to about the typical limit plus 5 ms, and worst ≤ 20 ms still stops a hard outlier. A limits file of your own can still use the figure `pulseDispatchP99`.
