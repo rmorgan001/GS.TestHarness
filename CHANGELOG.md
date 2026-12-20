@@ -2,11 +2,11 @@
 
 What changed in each release of GS Test Harness. Downloads are on the [Releases page](https://github.com/rmorgan001/GS.TestHarness/releases).
 
-**Making a release:** in one pull request, move what's under **Unreleased** into a new `## [x.y.nn] - yyyy-mm-dd` section and set `<Version>x.y.nn</Version>` (the patch is two digits, as in 1.6.00 and 1.6.01; earlier releases are 1.5.1 and before) in `Directory.Build.props`. Merge it, then push the tag `vx.y.nn` on that merge. The release workflow uses the section as the release's notes, and stops if the tag and `Directory.Build.props` disagree.
+**Making a release:** in one pull request, move what's under **Unreleased** into a new `## [x.y.nn] - yyyy-mm-dd` section and set `<Version>x.y.nn</Version>` (the patch is two digits, as in 1.5.10 and 1.5.11; earlier releases are 1.5.1 and before) in `Directory.Build.props`. Merge it, then push the tag `vx.y.nn` on that merge. The release workflow uses the section as the release's notes, and stops if the tag and `Directory.Build.props` disagree.
 
 ## [Unreleased]
 
-## [1.6.00] - 2026-12-20
+## [1.5.10] - 2026-12-20
 
 ### Added
 - **Pulse dispatch is judged per axis, by its typical level and its spread.** A Sky-Watcher mount answers one command at a time, and a pulse needs one command on an axis that is already running and three on a stopped one, so the second axis of a guide cycle waits for the first (about 11 ms on a real mount at 115200, against a round trip of about 2.4 ms). Each axis now has `pulse-dispatch-typical-ra` / `-dec` (median dispatch, ≤ 12 ms by default) and `pulse-dispatch-spread-ra` / `-dec` (how far p99 is above the median, ≤ 5 ms, which is what a late pulse looks like). Both axes are judged the same way, so RA can't slip unnoticed while Dec is the slow one. The server reports a median, not a mean, so the typical figure is the median.
