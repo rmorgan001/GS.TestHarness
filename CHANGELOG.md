@@ -2,9 +2,11 @@
 
 What changed in each release of GS Test Harness. Downloads are on the [Releases page](https://github.com/rmorgan001/GS.TestHarness/releases).
 
-**Making a release:** in one pull request, move what's under **Unreleased** into a new `## [x.y.z] - yyyy-mm-dd` section and set `<Version>x.y.z</Version>` in `Directory.Build.props`. Merge it, then push the tag `vx.y.z` on that merge. The release workflow uses the section as the release's notes, and stops if the tag and `Directory.Build.props` disagree.
+**Making a release:** in one pull request, move what's under **Unreleased** into a new `## [x.y.nn] - yyyy-mm-dd` section and set `<Version>x.y.nn</Version>` (the patch is two digits and goes up by one each release: 1.5.02, then 1.5.03; earlier releases are 1.5.1 and before) in `Directory.Build.props`. Merge it, then push the tag `vx.y.nn` on that merge. The release workflow uses the section as the release's notes, and stops if the tag and `Directory.Build.props` disagree.
 
 ## [Unreleased]
+
+## [1.5.02] - 2026-12-20
 
 ### Added
 - **Pulse dispatch is judged per axis, by its typical level and its spread.** A Sky-Watcher mount answers one command at a time, and a pulse needs one command on an axis that is already running and three on a stopped one, so the second axis of a guide cycle waits for the first (about 11 ms on a real mount at 115200, against a round trip of about 2.4 ms). Each axis now has `pulse-dispatch-typical-ra` / `-dec` (median dispatch, ≤ 12 ms by default) and `pulse-dispatch-spread-ra` / `-dec` (how far p99 is above the median, ≤ 5 ms, which is what a late pulse looks like). Both axes are judged the same way, so RA can't slip unnoticed while Dec is the slow one. The server reports a median, not a mean, so the typical figure is the median.
@@ -12,6 +14,7 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ### Changed
 - **The PulseGuide call limit is now p99 ≤ 100 ms (was 15 ms).** A PulseGuide call returns once the mount's start reply arrives, so it includes the serial link; on the simulator it takes about 25 ms. The server's own dispatch time is judged by the typical and spread limits.
+- **A PulseGuide the mount refuses is counted as refused, not as an error.** ASCOM lets PulseGuide raise InvalidOperationException when the pulse can't be effected: the mount is slewing or not tracking, or a pulse is already running. Such a call is now counted as refused (the report has a `Load.Refused` finding with the first message, and the console line ends `refused N`), no longer fails the run, and is left out of the PulseGuide timings. A call that fails any other way, or hangs, is still an error. The harness can't tell a refusal ASCOM allows from one that points at a bug: read the message.
 
 ### Removed
 - **The fixed dispatch p99 ≤ 5 ms limit** (`pulse-dispatch-p99`). On a request/reply link the second axis of a guide cycle can't meet it. The typical and spread limits together bound p99 to about the typical limit plus 5 ms, and worst ≤ 20 ms still stops a hard outlier. A limits file of your own can still use the figure `pulseDispatchP99`.

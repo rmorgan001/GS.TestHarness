@@ -164,6 +164,7 @@ public static class TestCatalog
                 with { Tier = 3, FollowsUp = ["Load.Diagnose"] },
             E("Load", "Prompt", "Say when a step only a person can do wasn't done in time.", "A guided scenario's prompt is shown with a countdown; the user has 60 seconds to press Done. Both times are recorded.", "Warning for a step not done in 60 s; the run carries on without judging what it was for.", "Harness"),
             E("Load", "Recovery", "Judge a lost link: calls must fail within 2 s of the user breaking it, and answer again within 30 s of restoring it.", "A prompt that says what it expects (outage or recovery) is lined up with the client's own record of when its calls began failing and when they answered again. Whether the mount was left safe isn't measured.", "Pass or Fail by those two times; Skipped when the step was missed or can't be measured.", "Harness"),
+            E("Load", "Refused", "Say when the mount refused pulses, which ASCOM allows: PulseGuide may raise InvalidOperationException while the mount is slewing or not tracking, or a pulse is already running.", "A PulseGuide call that raises InvalidOperationException is counted as refused, not as an error, and left out of the PulseGuide timings; the first message is kept.", "Info.", "Harness"),
             E("Load", "Hung", "Calls under load must answer.", "A call that doesn't answer within the call timeout is hung.", "Error for a member with any hung call.", "Harness"),
 
             // ---------- Connection ----------

@@ -33,6 +33,9 @@ public sealed class LoadMemberStats
     /// <summary>Calls that didn't answer within the call timeout.</summary>
     public long Hung { get; set; }
 
+    /// <summary>Calls the mount refused with InvalidOperationException, which ASCOM allows for PulseGuide while slewing, not tracking, or with a pulse already running: counted, not errors.</summary>
+    public long Refused { get; set; }
+
     internal void Add(LoadMemberStats other)
     {
         Service.Add(other.Service);
@@ -40,6 +43,7 @@ public sealed class LoadMemberStats
         Calls += other.Calls;
         Errors += other.Errors;
         Hung += other.Hung;
+        Refused += other.Refused;
     }
 }
 
@@ -72,6 +76,9 @@ public sealed class LoadRunResult
 
     public Dictionary<string, LoadMemberStats> Members { get; } = new(StringComparer.Ordinal);
     public List<LoadErrorKind> ErrorKinds { get; } = [];
+
+    /// <summary>The first message of each member's refusals (see <see cref="LoadMemberStats.Refused"/>).</summary>
+    public Dictionary<string, string> RefusalExamples { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, LoadPulseStats> Pulses { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Every PulseGuide call: which axis, when it was made (the clock the emulator shares) and how long it asked for.</summary>
