@@ -526,6 +526,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             }
             foreach (var (key, value) in c.ErrorKinds)
                 errors[key] = errors.TryGetValue(key, out var seen) ? (seen.Count + value.Count, seen.First) : value;
+            foreach (var (member, example) in c.RefusalExamples) result.RefusalExamples.TryAdd(member, example);
             foreach (var (axis, pulses) in c.Pulses)
             {
                 if (!result.Pulses.TryGetValue(axis, out var all)) result.Pulses[axis] = all = new LoadPulseStats { Axis = axis };
@@ -564,6 +565,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         public ITimedTelescopeSession Session { get; } = session;
         public Dictionary<string, LoadMemberStats> Stats { get; } = new(StringComparer.Ordinal);
         public Dictionary<(string, string), (long Count, string First)> ErrorKinds { get; } = [];
+        public Dictionary<string, string> RefusalExamples { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, LoadPulseStats> Pulses { get; } = new(StringComparer.Ordinal);
         public List<PulseCall> PulseCalls { get; } = [];
         public LoadHistogram HarnessLate { get; } = new();
@@ -712,8 +714,12 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         var harnessLate = previousEnd <= due ? Math.Max(0, late) : 0;
         if (!c.Stats.TryGetValue(member, out var stats)) c.Stats[member] = stats = new LoadMemberStats { Member = member };
         stats.Calls++;
-        stats.Service.Add(timed.Service.TotalMilliseconds);
-        stats.Delay.Add(delay);
+        // A refused pulse comes back at once and isn't a pulse start: it is counted, not timed with the pulses that were made.
+        if (!IsRefusal(member, timed))
+        {
+            stats.Service.Add(timed.Service.TotalMilliseconds);
+            stats.Delay.Add(delay);
+        }
         c.Actions++;
         c.HarnessLate.Add(harnessLate);
         if (harnessLate > HarnessLateMs) c.LateActions++;
@@ -723,12 +729,23 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         return timed;
     }
 
+    /// <summary>ASCOM lets PulseGuide refuse with InvalidOperationException when the pulse can't be effected: the mount is slewing or not tracking, or a pulse is already running.</summary>
+    private static bool IsRefusal<T>(string member, TimedCall<T> timed)
+        => member == "PulseGuide" && !timed.Succeeded && !timed.TimedOut && AscomError.Classify(timed.Error).Kind == AscomErrorKind.InvalidOperation;
+
     private void NoteError<T>(ClientRun c, string member, TimedCall<T> timed)
     {
         if (!c.Stats.TryGetValue(member, out var stats)) c.Stats[member] = stats = new LoadMemberStats { Member = member };
+        var error = AscomError.Unwrap(timed.Error!) ?? timed.Error!;
+        // ASCOM lets PulseGuide refuse with InvalidOperationException when the pulse can't be effected: the mount is slewing or not tracking, or a pulse is already running. That is an answer, not a failure.
+        if (IsRefusal(member, timed))
+        {
+            stats.Refused++;
+            c.RefusalExamples.TryAdd(member, error.Message);
+            return;
+        }
         stats.Errors++;
         c.Errors++;
-        var error = AscomError.Unwrap(timed.Error!) ?? timed.Error!;
         var kind = timed.TimedOut ? "Hung" : error.GetType().Name;
         if (timed.TimedOut) { stats.Hung++; c.Hung++; }
         var key = (member, kind);

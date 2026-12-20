@@ -255,6 +255,7 @@ public static class TestNumbers
         (1218, "Load.Limit"),
         (1219, "Load.Prompt"),
         (1220, "Load.Recovery"),
+        (1221, "Load.Refused"),
         (2001, "Diagnose.Readings"),
         (2002, "Diagnose.PulseGuide.{axis}"),
         (2003, "Diagnose.{member}"),

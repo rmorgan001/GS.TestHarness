@@ -19,7 +19,7 @@ namespace GS.TestHarness.Engine;
 /// <summary>One member's row in a Load report: how many calls, and the percentiles of their service time and of their delay from when each was due (ms).</summary>
 public sealed record LoadMemberRow(string Member, long Calls, long Errors, long Hung,
     double ServiceP50, double ServiceP95, double ServiceP99, double ServiceMax,
-    double DelayP50, double DelayP95, double DelayP99, double DelayMax);
+    double DelayP50, double DelayP95, double DelayP99, double DelayMax, long Refused = 0);
 
 /// <summary>Pulse lengths as the client saw them, against what was asked for: how far off (ms).</summary>
 public sealed record LoadPulseRow(string Axis, long Pulses, double ErrorP95, double ErrorMax);
@@ -105,7 +105,7 @@ public static class LoadReportBuilder
         Actions = run.Actions,
         Members = [.. run.Members.Values.OrderBy(m => m.Member, StringComparer.Ordinal).Select(m => new LoadMemberRow(m.Member, m.Calls, m.Errors, m.Hung,
             m.Service.Percentile(50), m.Service.Percentile(95), m.Service.Percentile(99), m.Service.MaxMs,
-            m.Delay.Percentile(50), m.Delay.Percentile(95), m.Delay.Percentile(99), m.Delay.MaxMs))],
+            m.Delay.Percentile(50), m.Delay.Percentile(95), m.Delay.Percentile(99), m.Delay.MaxMs, m.Refused))],
         ErrorKinds = run.ErrorKinds,
         Pulses = [.. run.Pulses.Values.OrderBy(p => p.Axis, StringComparer.Ordinal).Select(p => new LoadPulseRow(p.Axis, p.Pulses, p.Error.Percentile(95), p.Error.MaxMs))],
         MissedTicks = run.MissedTicks.Where(k => k.Value > 0).ToDictionary(k => k.Key, k => k.Value),
@@ -152,6 +152,10 @@ public static class LoadReportBuilder
                     expected: "Every call answers.",
                     actual: run.ErrorKinds.FirstOrDefault(k => k.Member == m.Member && k.Kind == "Hung") is { } hung ? $"{hung.Kind} ×{hung.Count}" : null));
         }
+        foreach (var m in run.Members.Values.Where(m => m.Refused > 0).OrderBy(m => m.Member, StringComparer.Ordinal))
+            results.Add(Make("Load.Refused", m.Member, Outcome.Info,
+                $"{m.Member}: {m.Refused:N0} of {m.Calls:N0} calls were refused with InvalidOperationException, which ASCOM allows when the mount is slewing or not tracking, or a pulse is already running. They are not counted as errors.",
+                actual: run.RefusalExamples.GetValueOrDefault(m.Member)));
         var summary = Summarise(scenario, run) with { Pc = pc, Host = host, Generators = [.. generators ?? []], Cameras = cameras is null ? [] : new(cameras) };
         foreach (var (member, outcome, message, fix) in LoadGuided.Judge(summary.Prompts, summary.Outages))
             results.Add(Make("Load.Recovery", member, outcome, message, fix: fix));

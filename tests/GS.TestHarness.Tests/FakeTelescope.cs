@@ -118,6 +118,9 @@ public enum Defect
     DisconnectThrows,
     ConnectingNeverFinishes,
 
+    /// <summary>PulseGuide fails with a driver error (not a refusal): a call that really failed.</summary>
+    PulseGuideFails,
+
     /// <summary>Connected reports the hardware state: true for every client while any client is connected (allowed, as a hub does).</summary>
     ConnectedSharedByClients,
 
@@ -949,6 +952,7 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4, IClie
     public void PulseGuide(GuideDirection direction, int duration)
     {
         NeedConnected();
+        if (Has(Defect.PulseGuideFails)) throw new DriverException("the pulse could not be sent");
         if (!Enum.IsDefined(direction))
             throw Has(Defect.PulseGuideDirectionUnchecked)
                 ? new DriverException($"Exception of type 'System.ArgumentOutOfRangeException' was thrown. Parameter name: direction. Actual value was {(int)direction}.")
