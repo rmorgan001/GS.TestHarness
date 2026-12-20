@@ -39,6 +39,10 @@ public sealed record LoadArgs
     public IReadOnlyList<string> Emulators { get; init; } = [];
 
     public string? Compare { get; init; }
+
+    /// <summary>A saved Load report of a clean run on this same server: its typical pulse dispatch sets this run's typical dispatch limit.</summary>
+    public string? BaselineReport { get; init; }
+
     public string? LimitsFile { get; init; }
     public string? Follow { get; init; }
 
@@ -136,7 +140,7 @@ public static class LoadCli
         {
             Cameras = cameras,
             Scenario = scenario, Minutes = minutes, Clients = clients, Slots = slots, CpuPercent = cpu, Disk = flag("--disk"), Defender = flag("--defender"), UsbTopology = value("--usb-topology"),
-            Emulators = emulators, Compare = value("--compare"), LimitsFile = value("--limits"), Follow = value("--follow")
+            Emulators = emulators, Compare = value("--compare"), BaselineReport = value("--baseline"), LimitsFile = value("--limits"), Follow = value("--follow")
         }, null);
     }
 

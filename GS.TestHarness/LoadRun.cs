@@ -221,6 +221,17 @@ internal static class LoadRun
             limits = set;
         }
 
+        // --baseline: this server's own normal sets its typical dispatch limit (a clean one-guider run of the same server).
+        if (args.BaselineReport is { } baselineRef)
+        {
+            var clean = await store.LoadAsync(baselineRef);
+            if (clean?.Load is null) return (null, null, $"--baseline {baselineRef}: there's no saved Load report with that ID or reference.");
+            if (!TestTarget.SameDevice(clean.Target, target)) return (null, null, $"--baseline {baselineRef}: that report is of a different server or device.");
+            if (LoadLimitSet.TypicalDispatchOf(clean.Load.Server) is not { } typical)
+                return (null, null, $"--baseline {baselineRef}: that run has no pulse dispatch figures from the server (the server must offer the gs.* actions, and the run must pulse).");
+            limits = limits?.WithBaseline(typical, clean.Reference);
+        }
+
         RunReport? baseline = null;
         if (args.Compare is { } reference)
         {

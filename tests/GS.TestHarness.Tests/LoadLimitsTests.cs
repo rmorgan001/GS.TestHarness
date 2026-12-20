@@ -44,7 +44,47 @@ public sealed class LoadLimitsTests
         Assert.Equal(10, set.Limits.Single(l => l.Id == "property-get").Max);
         Assert.Equal(100, set.Limits.Single(l => l.Id == "pulseguide-call").Max);
         Assert.Equal(50, set.Limits.Single(l => l.Id == "pulse-dispatch-typical").Percentile);
+        Assert.Equal(5, set.Limits.Single(l => l.Id == "pulse-dispatch-spread").Max);
     }
+
+    [Theory]
+    [InlineData(10.75, 11.9)]   // 10% more is 11.825, rounded up to a tenth
+    [InlineData(5, 6)]          // 10% is only 0.5 ms, so 1 ms more
+    [InlineData(40, 44)]
+    public void A_baselines_limit_is_ten_percent_or_a_millisecond_above_it_whichever_is_more(double typical, double limit)
+        => Assert.Equal(limit, LoadLimitSet.LimitFromBaseline(typical));
+
+    [Fact]
+    public void A_baseline_sets_only_the_typical_dispatch_limit_and_says_where_it_came_from()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "TestFiles", "Load", "limits.json");
+        var set = LoadLimitSet.Parse(File.ReadAllText(path), "limits.json", "built-in").Set!;
+        var based = set.WithBaseline(10.75, "1-RLT0200");
+        Assert.Equal(11.9, based.Limits.Single(l => l.Id == "pulse-dispatch-typical").Max);
+        Assert.Contains("1-RLT0200", based.Limits.Single(l => l.Id == "pulse-dispatch-typical").Title);
+        Assert.Contains("baseline 1-RLT0200", based.Origin);
+        Assert.Equal(12, set.Limits.Single(l => l.Id == "pulse-dispatch-typical").Max); // the original is not changed
+        Assert.Equal(set.Limits.Where(l => l.Id != "pulse-dispatch-typical").Select(l => (l.Id, l.Max)),
+            based.Limits.Where(l => l.Id != "pulse-dispatch-typical").Select(l => (l.Id, l.Max)));
+    }
+
+    [Theory]
+    [InlineData(2, 5, "floor")]        // 2.2 ms is below what the plan allows: never stricter than 5 ms
+    [InlineData(10.75, 11.9, "")]
+    [InlineData(60, 25, "ceiling")]    // a bad baseline can't make the limit outrageous
+    public void A_baselines_limit_is_kept_between_the_floor_and_the_ceiling(double typical, double limit, string kept)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "TestFiles", "Load", "limits.json");
+        var row = LoadLimitSet.Parse(File.ReadAllText(path), "limits.json", "built-in").Set!.WithBaseline(typical, "1-RLT0200")
+            .Limits.Single(l => l.Id == "pulse-dispatch-typical");
+        Assert.Equal(limit, row.Max);
+        if (kept.Length == 0) Assert.DoesNotContain("kept to", row.Title);
+        else Assert.Contains($"kept to the {kept}", row.Title);
+    }
+
+    [Fact]
+    public void A_floor_above_the_ceiling_is_refused()
+        => Assert.Contains("baselineMin", LoadLimitSet.Parse("""{ "limits": [ { "id": "a", "max": 1, "baselineMin": 9, "baselineMax": 3 } ] }""", "x.json", "built-in").Problems[0]);
 
     [Fact]
     public void A_file_with_problems_is_refused_with_every_one()
