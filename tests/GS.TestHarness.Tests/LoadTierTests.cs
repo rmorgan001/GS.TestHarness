@@ -76,7 +76,21 @@ public sealed class LoadTierTests : IDisposable
         LoadRun.LengthOverride = TimeSpan.FromSeconds(2.5);
         LoadRun.SampleInterval = TimeSpan.FromSeconds(1);
         scenario ??= LoadScenarios.Parse(Scenario).Scenario!;
+        args = args with { LimitsFile = args.LimitsFile ?? StrictLimits() };
         return await LoadRun.RunAsync(Target, Codebase.GSServer, Options, args, scenario, Store, null, GateDecision.Stop);
+    }
+
+    // The ladder of follow-ups starts from a limit that fails; the spread and worst-case limits are for information only in the built-in file, so these tests use a copy where they fail.
+    private string StrictLimits()
+    {
+        var path = Path.Combine(_folder, "strict-limits.json");
+        if (!File.Exists(path))
+        {
+            Directory.CreateDirectory(_folder);
+            var built = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "TestFiles", "Load", "limits.json"));
+            File.WriteAllText(path, built.Replace(", \"informational\": true", ""));
+        }
+        return path;
     }
 
     private static LoadSummary Summary(string pulses, string? process = null, HostFigures? host = null)

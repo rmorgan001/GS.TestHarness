@@ -43,7 +43,7 @@
                     <td>@l.Title</td>
                     <td class="num">@(l.Measured ?? "–")</td>
                     <td class="num">@l.Limit</td>
-                    <td><span class="badge @(l.Status == LoadLimitRow.Pass ? "pass" : l.Status == LoadLimitRow.Fail ? "fail" : "skipped")">@l.Status</span>
+                    <td><span class="badge @(l.Status == LoadLimitRow.Pass ? "pass" : l.Status == LoadLimitRow.Fail ? "fail" : l.Status == LoadLimitRow.Info ? "info" : "skipped")">@l.Status</span>
                         @if (l.Why is not null) { <span class="muted small"> @l.Why</span> }</td>
                 </tr>
             }

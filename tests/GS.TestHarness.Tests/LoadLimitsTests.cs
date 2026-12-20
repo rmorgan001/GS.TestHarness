@@ -148,6 +148,30 @@ public sealed class LoadLimitsTests
     }
 
     [Fact]
+    public void An_informational_limit_shows_its_figure_and_never_fails_but_a_missing_figure_is_still_not_measured()
+    {
+        var set = LoadLimitSet.Parse("""
+            { "limits": [ { "id": "pulse", "title": "Pulse", "members": ["PulseGuide"], "percentile": 100, "max": 15, "informational": true },
+                          { "id": "other", "title": "Other", "members": ["Altitude"], "percentile": 100, "max": 15, "informational": true } ] }
+            """, "limits.json", "built-in").Set!;
+        var rows = set.Evaluate("S3", [Row("PulseGuide", 40)], true);
+        Assert.Equal(LoadLimitRow.Info, rows.Single(r => r.Id == "pulse").Status);          // 40 ms is over 15, and it is not a failure
+        Assert.Contains("40", rows.Single(r => r.Id == "pulse").Measured);
+        Assert.Equal(LoadLimitRow.NotMeasured, rows.Single(r => r.Id == "other").Status);
+    }
+
+    [Fact]
+    public void The_built_in_spread_and_worst_dispatch_limits_are_informational_and_the_typical_ones_are_not()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "TestFiles", "Load", "limits.json");
+        var set = LoadLimitSet.Parse(File.ReadAllText(path), "limits.json", "built-in").Set!;
+        foreach (var id in new[] { "pulse-dispatch-spread-ra", "pulse-dispatch-spread-dec", "pulse-dispatch-max" })
+            Assert.True(set.Limits.Single(l => l.Id == id).Informational, id);
+        foreach (var id in new[] { "pulse-dispatch-typical-ra", "pulse-dispatch-typical-dec" })
+            Assert.False(set.Limits.Single(l => l.Id == id).Informational, id);
+    }
+
+    [Fact]
     public void A_floor_above_the_ceiling_is_refused()
         => Assert.Contains("baselineMin", LoadLimitSet.Parse("""{ "limits": [ { "id": "a", "max": 1, "baselineMin": 9, "baselineMax": 3 } ] }""", "x.json", "built-in").Problems[0]);
 

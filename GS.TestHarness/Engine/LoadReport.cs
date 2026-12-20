@@ -174,7 +174,7 @@ public static class LoadReportBuilder
                 rows = limits.PerSlot(rows, scenario.Id, summary.Members, LoadLimitSet.IsSamePc(target), summary.SlotServers, slotLimits, summary.Seconds, host, summary.Emulator);
             foreach (var row in rows)
             {
-                var outcome = row.Status switch { LoadLimitRow.Pass => Outcome.Pass, LoadLimitRow.Fail => Outcome.Fail, _ => Outcome.Skipped };
+                var outcome = row.Status switch { LoadLimitRow.Pass => Outcome.Pass, LoadLimitRow.Fail => Outcome.Fail, LoadLimitRow.Info => Outcome.Info, _ => Outcome.Skipped };
                 results.Add(Make("Load.Limit", row.Id, outcome,
                     row.Status == LoadLimitRow.NotMeasured ? $"{row.Title}: not measured ({row.Why})." : $"{row.Title}: {row.Measured} against {row.Limit}.",
                     expected: row.Limit, actual: row.Measured,
