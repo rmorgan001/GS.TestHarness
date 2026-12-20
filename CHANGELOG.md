@@ -6,6 +6,10 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+### Added
+- **`--baseline <report>` sets the typical dispatch limit from the server's own normal.** Give it a saved Load report of a clean run (one guider is best) on the same server, and `pulse-dispatch-typical` becomes that run's typical dispatch plus 10% or 1 ms, whichever is more, so each server is judged against itself and not one number. The result is kept between 5 and 25 ms (`baselineMin` and `baselineMax` in `limits.json`), so a lucky baseline can't make it stricter than the plan allows and a bad one can't make it outrageous. A report of another server, or with no server pulse figures, is refused. Without it the limit stays at 12 ms.
+- **Two limits on pulse dispatch.** A Sky-Watcher mount answers one command at a time, so on a two-axis guide cycle the second axis's start waits for the first axis's commands (about 11 ms on a real mount at 115200, several round trips of about 2.4 ms). The p99 ≤ 5 ms and worst ≤ 20 ms limits are unchanged and still judge the tail. `pulse-dispatch-typical` judges the slower axis's median dispatch (≤ 12 ms, just above the 10.75 ms a real mount measured at 115200; a slower link needs a higher limit); `pulse-dispatch-spread` judges how far p99 is above the median (≤ 5 ms), which is what a late pulse looks like. The server reports a median, not a mean, so the typical figure is the median.
+
 ### Changed
 - **The PulseGuide call limit is now p99 ≤ 100 ms (was 15 ms).** A PulseGuide call returns once the mount's start reply arrives, so it includes the serial link; on the simulator it takes about 25 ms. The performance plan judges the server's own dispatch time (p99 ≤ 5 ms), which is unchanged.
 

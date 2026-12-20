@@ -104,10 +104,74 @@ public sealed class ServerFigureTests : IDisposable
         Assert.Equal(LoadLimitRow.Pass, limits["pulse-dispatch-p99"].Status);
         Assert.Equal("2.2 ms", limits["pulse-dispatch-p99"].Measured);
         Assert.Equal(LoadLimitRow.Pass, limits["pulse-dispatch-max"].Status);
+        Assert.Equal(LoadLimitRow.Pass, limits["pulse-dispatch-typical"].Status);
+        Assert.Equal("0.6 ms", limits["pulse-dispatch-typical"].Measured); // the slower axis's typical dispatch
+        Assert.Equal(LoadLimitRow.Pass, limits["pulse-dispatch-spread"].Status);
+        Assert.Equal("1.6 ms", limits["pulse-dispatch-spread"].Measured.Split(' ')[0] + " ms"); // RA: p99 2.2 less p50 0.6
         Assert.Equal(LoadLimitRow.Pass, limits["pulse-accuracy-p95"].Status);
         Assert.Equal(LoadLimitRow.Pass, limits["process-cpu"].Status);
         Assert.Equal(LoadLimitRow.Pass, limits["health"].Status);
         Assert.Equal(LoadLimitRow.NotMeasured, limits["abortslew-stops"].Status);
+    }
+
+    [Fact]
+    public async Task A_second_axis_that_waits_for_the_first_fails_the_typical_limit_but_not_the_spread_when_it_waits_steadily()
+    {
+        var fake = Gs();
+        // Dec always starts about 25 ms after RA: steady, so its p99 and worst are only a little above its typical.
+        fake.ServerActions["gs.pulsetimings"] = Pulses(2.2).Replace("\"dec\": { \"count\": 398, \"refused\": 2, \"dispatch\": { \"p50\": 0.6, \"p95\": 1.3, \"p99\": 1.0, \"max\": 2.0 }",
+            "\"dec\": { \"count\": 398, \"refused\": 2, \"dispatch\": { \"p50\": 25, \"p95\": 26, \"p99\": 26.5, \"max\": 27 }");
+        var (_, report) = await RunAsync(fake);
+        var typical = report.Load!.Limits.Single(l => l.Id == "pulse-dispatch-typical");
+        Assert.Equal(LoadLimitRow.Fail, typical.Status);
+        Assert.Equal("25 ms", typical.Measured);
+        Assert.Equal("p50 ≤ 12 ms", typical.Limit);
+        Assert.Equal(LoadLimitRow.Pass, report.Load.Limits.Single(l => l.Id == "pulse-dispatch-spread").Status); // steady: p99 is 1.5 ms over its p50
+    }
+
+    [Fact]
+    public async Task A_baseline_run_of_the_same_server_sets_its_typical_dispatch_limit_and_a_bad_one_is_refused()
+    {
+        var fake = Gs();
+        fake.ServerActions["gs.pulsetimings"] = Pulses(2.2).Replace("\"dec\": { \"count\": 398, \"refused\": 2, \"dispatch\": { \"p50\": 0.6, \"p95\": 1.3, \"p99\": 1.0, \"max\": 2.0 }",
+            "\"dec\": { \"count\": 398, \"refused\": 2, \"dispatch\": { \"p50\": 10.75, \"p95\": 11.1, \"p99\": 11.4, \"max\": 11.4 }");
+        var (_, report) = await RunAsync(fake);
+        var store = new ReportStore(Path.Combine(_folder, "Reports"));
+        var target = report.Target;
+        var scenario = LoadScenarios.Parse(Scenario).Scenario!;
+
+        var (limits, _, problem) = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReport = report.Reference }, scenario, target, store);
+        Assert.Null(problem);
+        Assert.Equal(11.9, limits!.Limits.Single(l => l.Id == "pulse-dispatch-typical").Max);   // 10.75 ms, plus 10%
+
+        var (_, _, missing) = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReport = "1-RLT9999" }, scenario, target, store);
+        Assert.Contains("no saved Load report", missing);
+        var elsewhere = new TestTarget { Codebase = Codebase.GSServer, ProgId = "ASCOM.Other.Telescope" };
+        var (_, _, different) = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReport = report.Reference }, scenario, elsewhere, store);
+        Assert.Contains("different server", different);
+    }
+
+    [Fact]
+    public async Task A_baseline_run_with_no_server_figures_is_refused()
+    {
+        var (_, report) = await RunAsync(new FakeTelescope()); // no gs.* actions
+        var store = new ReportStore(Path.Combine(_folder, "Reports"));
+        var (_, _, problem) = await LoadRun.PrepareAsync(new LoadArgs { Scenario = "T", BaselineReport = report.Reference },
+            LoadScenarios.Parse(Scenario).Scenario!, report.Target, store);
+        Assert.Contains("no pulse dispatch figures", problem);
+    }
+
+    [Fact]
+    public async Task A_dispatch_that_is_sometimes_late_fails_the_spread_limit_though_its_typical_is_fine()
+    {
+        var fake = Gs();
+        fake.ServerActions["gs.pulsetimings"] = Pulses(2.2).Replace("\"dec\": { \"count\": 398, \"refused\": 2, \"dispatch\": { \"p50\": 0.6, \"p95\": 1.3, \"p99\": 1.0, \"max\": 2.0 }",
+            "\"dec\": { \"count\": 398, \"refused\": 2, \"dispatch\": { \"p50\": 0.6, \"p95\": 1.3, \"p99\": 24, \"max\": 24.5 }");
+        var (_, report) = await RunAsync(fake);
+        var spread = report.Load!.Limits.Single(l => l.Id == "pulse-dispatch-spread");
+        Assert.Equal(LoadLimitRow.Fail, spread.Status);
+        Assert.StartsWith("23.4 ms", spread.Measured);
+        Assert.Equal(LoadLimitRow.Pass, report.Load.Limits.Single(l => l.Id == "pulse-dispatch-typical").Status);
     }
 
     [Fact]

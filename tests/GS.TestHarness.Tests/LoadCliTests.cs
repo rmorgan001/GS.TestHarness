@@ -58,7 +58,7 @@ public class LoadCliTests
     [Fact]
     public void The_options_are_read()
     {
-        var (args, problem) = Parse("--scenario s5 --minutes 30 --slots 1,2,2,3 --clients 2 --cpu 80 --disk --defender --usb-topology hub1 --emulator COM11:COM12 --emulator COM13:COM14 --compare 1-RLT0004");
+        var (args, problem) = Parse("--scenario s5 --minutes 30 --slots 1,2,2,3 --clients 2 --cpu 80 --disk --defender --usb-topology hub1 --emulator COM11:COM12 --emulator COM13:COM14 --compare 1-RLT0004 --baseline 1-RLT0200");
         Assert.Null(problem);
         Assert.Equal("S5", args!.ScenarioId);
         Assert.Equal(30, args.Minutes);
@@ -68,6 +68,7 @@ public class LoadCliTests
         Assert.True(args.Disk);
         Assert.True(args.Defender);
         Assert.Equal("hub1", args.UsbTopology);
+        Assert.Equal("1-RLT0200", args.BaselineReport);
         Assert.Equal(["COM11:COM12", "COM13:COM14"], args.Emulators);
         Assert.Equal("1-RLT0004", args.Compare);
     }

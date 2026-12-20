@@ -47,7 +47,7 @@ public sealed record LoadLimit
 
     public string Unit { get; init; } = "ms";
 
-    /// <summary>For a limit on the server's figures: which one (pulseDispatchP99, pulseDispatchMax, pulseAccuracyP95, pulseAccuracyMax, processCpu, workingSetGrowth, health). One the harness doesn't read yet is shown as not measured.</summary>
+    /// <summary>For a limit on the server's figures: which one (pulseDispatchP50, pulseDispatchSpread, pulseDispatchP99, pulseDispatchMax, pulseAccuracyP95, pulseAccuracyMax, processCpu, workingSetGrowth, health). One the harness doesn't read yet is shown as not measured.</summary>
     public string? Figure { get; init; }
 
     /// <summary>The limit only applies when the client is on the server's own PC.</summary>
@@ -55,6 +55,12 @@ public sealed record LoadLimit
 
     /// <summary>The scenarios it applies to (empty: all).</summary>
     public List<string> Scenarios { get; init; } = [];
+
+    /// <summary>When a baseline run sets this limit (<c>--baseline</c>): it is never set below this, so a lucky baseline can't make it stricter than the plan allows.</summary>
+    public double? BaselineMin { get; init; }
+
+    /// <summary>When a baseline run sets this limit: it is never set above this, so a bad baseline can't make it outrageous.</summary>
+    public double? BaselineMax { get; init; }
 }
 
 /// <summary>A limit's verdict in a report: what was measured, against what, and whether it passed.</summary>
@@ -66,6 +72,33 @@ public sealed record LoadLimitRow(string Id, string Title, string Limit, string?
 /// <summary>The limits a run is judged against, and the file they came from.</summary>
 public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, string Origin)
 {
+    /// <summary>The limit that is set from a baseline run on the same server (<c>--baseline</c>).</summary>
+    public const string TypicalDispatchId = "pulse-dispatch-typical";
+
+    /// <summary>A server's typical dispatch (the slower axis's median) from the figures of a run; null if the run has none.</summary>
+    public static double? TypicalDispatchOf(ServerFigures? server) => server is null ? null : server.Resolve("pulseDispatchP50", 0, 0).Value;
+
+    /// <summary>What a server may take for its typical dispatch, from the typical it showed in a clean baseline run: 10% more, or 1 ms more if that is larger, to a tenth of a millisecond.</summary>
+    public static double LimitFromBaseline(double typicalMs) => Math.Ceiling(Math.Max(typicalMs * 1.1, typicalMs + 1) * 10) / 10;
+
+    /// <summary>These limits with the typical dispatch limit set from a baseline run of the same server, so that a run is judged against its own server's normal and not one number for all.</summary>
+    public LoadLimitSet WithBaseline(double typicalMs, string reference)
+    {
+        return this with
+        {
+            Limits = [.. Limits.Select(l => l.Id == TypicalDispatchId ? WithBaseline(l, typicalMs, reference) : l)],
+            Origin = $"{Origin}, typical dispatch from baseline {reference}"
+        };
+    }
+
+    static LoadLimit WithBaseline(LoadLimit l, double typicalMs, string reference)
+    {
+        var wanted = LimitFromBaseline(typicalMs);
+        var max = Math.Min(Math.Max(wanted, l.BaselineMin ?? 0), l.BaselineMax ?? double.MaxValue);
+        var kept = max > wanted ? $", kept to the floor of {Fmt(max)} ms" : max < wanted ? $", kept to the ceiling of {Fmt(max)} ms" : "";
+        return l with { Max = max, Title = $"Pulse dispatch inside the server, typical (the slower axis), against this server's baseline: {Fmt(typicalMs)} ms in {reference}, and a margin{kept}" };
+    }
+
     /// <summary>The methods of the interface the clients call; every other member the engine times is a property.</summary>
     public static readonly HashSet<string> Methods = new(["PulseGuide", "SlewToCoordinatesAsync", "SyncToCoordinates", "AbortSlew"], StringComparer.Ordinal);
 
@@ -95,6 +128,8 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
             if (l.Measure is not ("service" or "delay")) problems.Add($"{file}: {name}: measure \"{l.Measure}\" isn't service or delay.");
             if (l.Percentile is not (0 or 50 or 95 or 99 or 100)) problems.Add($"{file}: {name}: percentile {l.Percentile} isn't 50, 95, 99, 100 (the largest) or 0 (a single figure).");
             if (l.Max <= 0) problems.Add($"{file}: {name}: max must be more than 0.");
+            if (l.BaselineMin is <= 0 || l.BaselineMax is <= 0 || l.BaselineMin > l.BaselineMax)
+                problems.Add($"{file}: {name}: baselineMin and baselineMax must be more than 0, with baselineMin not above baselineMax.");
             if (l.Members.Count == 0) problems.Add($"{file}: {name}: members is empty.");
         }
         return problems.Count > 0 ? (null, problems) : (new LoadLimitSet(limits, file, origin), []);
