@@ -6,6 +6,8 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+## [1.5.04] - 2026-12-20
+
 ### Changed
 - **The spread and worst-case dispatch limits are for information only.** `pulse-dispatch-spread-ra`, `pulse-dispatch-spread-dec` and `pulse-dispatch-max` still show their figure and the limit it is read against, for every slot, but no longer fail the run: they have `"informational": true` in `limits.json`, and a report shows them as `info`. Across repeated six-slot S3 runs against one baseline these tail figures moved by more than any margin a baseline gives them (slot 2's Dec spread was 5.0, 13.2, then 18.2 ms, its worst case 24, 33, then 37 ms), so as a gate they failed on runs where nothing had changed. The typical limits, which repeat to within 0.7 ms, still judge the run. A figure with no data is still "not measured".
 
