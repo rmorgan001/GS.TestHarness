@@ -6,6 +6,7 @@
     { "id": "pulseguide-call", "title": "PulseGuide call (waits for the start reply), client on the same PC", "source": "client", "measure": "service", "members": ["PulseGuide"], "percentile": 99, "max": 100, "samePc": true },
     { "id": "health", "figure": "health", "percentile": 0, "title": "Health checks: amber for no more than 1% of the run, none red", "source": "health", "max": 1, "unit": "%" },
     { "id": "pulse-dispatch-p99", "figure": "pulseDispatchP99", "title": "Pulse dispatch inside the server", "source": "server", "percentile": 99, "max": 5 },
+    { "id": "pulse-dispatch-typical", "figure": "pulseDispatchP50", "title": "Pulse dispatch inside the server, typical (the slower axis; one request/reply exchange per axis)", "source": "server", "percentile": 50, "max": 20 },
     { "id": "pulse-dispatch-max", "figure": "pulseDispatchMax", "title": "Pulse dispatch inside the server, worst", "source": "server", "percentile": 100, "max": 20 },
     { "id": "pulse-accuracy-p95", "figure": "pulseAccuracyP95", "title": "Pulse length accuracy (from the emulator or the server's pulse figures)", "source": "emulator", "percentile": 95, "max": 2 },
     { "id": "pulse-accuracy-max", "figure": "pulseAccuracyMax", "title": "Pulse length accuracy, worst", "source": "emulator", "percentile": 100, "max": 10 },

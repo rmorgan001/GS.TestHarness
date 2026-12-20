@@ -47,7 +47,7 @@ public sealed record LoadLimit
 
     public string Unit { get; init; } = "ms";
 
-    /// <summary>For a limit on the server's figures: which one (pulseDispatchP99, pulseDispatchMax, pulseAccuracyP95, pulseAccuracyMax, processCpu, workingSetGrowth, health). One the harness doesn't read yet is shown as not measured.</summary>
+    /// <summary>For a limit on the server's figures: which one (pulseDispatchP50, pulseDispatchP99, pulseDispatchMax, pulseAccuracyP95, pulseAccuracyMax, processCpu, workingSetGrowth, health). One the harness doesn't read yet is shown as not measured.</summary>
     public string? Figure { get; init; }
 
     /// <summary>The limit only applies when the client is on the server's own PC.</summary>

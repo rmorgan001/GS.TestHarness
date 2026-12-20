@@ -6,6 +6,9 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+### Added
+- **A limit on typical pulse dispatch** (`pulse-dispatch-typical`, p50 ≤ 20 ms, the slower axis). A Sky-Watcher mount answers one command at a time, so on a two-axis guide cycle the second axis's start command can't be sent until the first axis's reply is back (about 11 ms on a real mount at 115200). The p99 ≤ 5 ms and worst ≤ 20 ms limits are unchanged and still judge the tail; this one judges the steady level. The server reports a median, not a mean, so the typical figure is the median.
+
 ### Changed
 - **The PulseGuide call limit is now p99 ≤ 100 ms (was 15 ms).** A PulseGuide call returns once the mount's start reply arrives, so it includes the serial link; on the simulator it takes about 25 ms. The performance plan judges the server's own dispatch time (p99 ≤ 5 ms), which is unchanged.
 

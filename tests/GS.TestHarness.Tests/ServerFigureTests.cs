@@ -104,10 +104,26 @@ public sealed class ServerFigureTests : IDisposable
         Assert.Equal(LoadLimitRow.Pass, limits["pulse-dispatch-p99"].Status);
         Assert.Equal("2.2 ms", limits["pulse-dispatch-p99"].Measured);
         Assert.Equal(LoadLimitRow.Pass, limits["pulse-dispatch-max"].Status);
+        Assert.Equal(LoadLimitRow.Pass, limits["pulse-dispatch-typical"].Status);
+        Assert.Equal("0.6 ms", limits["pulse-dispatch-typical"].Measured); // the slower axis's typical dispatch
         Assert.Equal(LoadLimitRow.Pass, limits["pulse-accuracy-p95"].Status);
         Assert.Equal(LoadLimitRow.Pass, limits["process-cpu"].Status);
         Assert.Equal(LoadLimitRow.Pass, limits["health"].Status);
         Assert.Equal(LoadLimitRow.NotMeasured, limits["abortslew-stops"].Status);
+    }
+
+    [Fact]
+    public async Task A_second_axis_that_waits_for_the_first_fails_the_typical_dispatch_limit_even_when_its_worst_is_inside_the_tail_limits()
+    {
+        var fake = Gs();
+        // Dec always starts about 25 ms after RA: steady, so its p99 and worst are only a little above its typical.
+        fake.ServerActions["gs.pulsetimings"] = Pulses(2.2).Replace("\"dec\": { \"count\": 398, \"refused\": 2, \"dispatch\": { \"p50\": 0.6, \"p95\": 1.3, \"p99\": 1.0, \"max\": 2.0 }",
+            "\"dec\": { \"count\": 398, \"refused\": 2, \"dispatch\": { \"p50\": 25, \"p95\": 26, \"p99\": 26.5, \"max\": 27 }");
+        var (_, report) = await RunAsync(fake);
+        var typical = report.Load!.Limits.Single(l => l.Id == "pulse-dispatch-typical");
+        Assert.Equal(LoadLimitRow.Fail, typical.Status);
+        Assert.Equal("25 ms", typical.Measured);
+        Assert.Equal("p50 ≤ 20 ms", typical.Limit);
     }
 
     [Fact]

@@ -43,6 +43,7 @@ public sealed class LoadLimitsTests
         Assert.Contains("pulseguide-call", ids);
         Assert.Equal(10, set.Limits.Single(l => l.Id == "property-get").Max);
         Assert.Equal(100, set.Limits.Single(l => l.Id == "pulseguide-call").Max);
+        Assert.Equal(50, set.Limits.Single(l => l.Id == "pulse-dispatch-typical").Percentile);
     }
 
     [Fact]

@@ -136,6 +136,7 @@ public sealed record ServerFigures
         }
         switch (figure)
         {
+            case "pulseDispatchP50": return Axes(a => a.Dispatch?.P50, "pulse dispatch figure");
             case "pulseDispatchP99": return Axes(a => a.Dispatch?.P99, "pulse dispatch figure");
             case "pulseDispatchMax": return Axes(a => a.Dispatch?.Max, "pulse dispatch figure");
             case "pulseAccuracyP95": return Axes(a => a.Accuracy?.P95, "pulse accuracy figure");
