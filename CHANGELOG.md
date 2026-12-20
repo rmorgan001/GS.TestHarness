@@ -6,6 +6,8 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-20
+
 ### Added
 - **Pulse dispatch is judged per axis, by its typical level and its spread.** A Sky-Watcher mount answers one command at a time, and a pulse needs one command on an axis that is already running and three on a stopped one, so the second axis of a guide cycle waits for the first (about 11 ms on a real mount at 115200, against a round trip of about 2.4 ms). Each axis now has `pulse-dispatch-typical-ra` / `-dec` (median dispatch, ≤ 12 ms by default) and `pulse-dispatch-spread-ra` / `-dec` (how far p99 is above the median, ≤ 5 ms, which is what a late pulse looks like). Both axes are judged the same way, so RA can't slip unnoticed while Dec is the slow one. The server reports a median, not a mean, so the typical figure is the median.
 - **`--baseline <report>` sets each axis's typical dispatch limit from the server's own normal.** Give it a saved Load report of a clean run (one guider is best) on the same server, and each typical limit becomes that axis's median dispatch in the run plus 10% or 1 ms, whichever is more, so each server is judged against itself and not one number. Each result is kept between 5 and 25 ms (`baselineMin` and `baselineMax` in `limits.json`), so a lucky baseline can't make it stricter than the plan allows and a bad one can't make it outrageous. An axis the baseline didn't measure keeps its default; a report of another server, or with no server pulse figures, is refused.
