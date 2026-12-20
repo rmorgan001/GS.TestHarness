@@ -43,8 +43,13 @@ public sealed class LoadLimitsTests
         Assert.Contains("pulseguide-call", ids);
         Assert.Equal(10, set.Limits.Single(l => l.Id == "property-get").Max);
         Assert.Equal(100, set.Limits.Single(l => l.Id == "pulseguide-call").Max);
-        Assert.Equal(50, set.Limits.Single(l => l.Id == "pulse-dispatch-typical").Percentile);
-        Assert.Equal(5, set.Limits.Single(l => l.Id == "pulse-dispatch-spread").Max);
+        foreach (var axis in new[] { "ra", "dec" })
+        {
+            Assert.Equal(50, set.Limits.Single(l => l.Id == $"pulse-dispatch-typical-{axis}").Percentile);   // each axis is judged the same way
+            Assert.Equal(12, set.Limits.Single(l => l.Id == $"pulse-dispatch-typical-{axis}").Max);
+            Assert.Equal(5, set.Limits.Single(l => l.Id == $"pulse-dispatch-spread-{axis}").Max);
+        }
+        Assert.DoesNotContain("pulse-dispatch-p99", ids);
     }
 
     [Theory]
@@ -54,18 +59,47 @@ public sealed class LoadLimitsTests
     public void A_baselines_limit_is_ten_percent_or_a_millisecond_above_it_whichever_is_more(double typical, double limit)
         => Assert.Equal(limit, LoadLimitSet.LimitFromBaseline(typical));
 
-    [Fact]
-    public void A_baseline_sets_only_the_typical_dispatch_limit_and_says_where_it_came_from()
+    private static ServerFigures Baseline(double? raP50, double? decP50) => new()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "TestFiles", "Load", "limits.json");
-        var set = LoadLimitSet.Parse(File.ReadAllText(path), "limits.json", "built-in").Set!;
-        var based = set.WithBaseline(10.75, "1-RLT0200");
-        Assert.Equal(11.9, based.Limits.Single(l => l.Id == "pulse-dispatch-typical").Max);
-        Assert.Contains("1-RLT0200", based.Limits.Single(l => l.Id == "pulse-dispatch-typical").Title);
+        Last = new ServerSample
+        {
+            Pulses = new PulseFigures
+            {
+                Ra = raP50 is { } r ? new PulseAxisFigures { Dispatch = new Spread { P50 = r, P99 = r + 0.5 } } : null,
+                Dec = decP50 is { } d ? new PulseAxisFigures { Dispatch = new Spread { P50 = d, P99 = d + 0.5 } } : null
+            }
+        }
+    };
+
+    private static LoadLimitSet BuiltIn()
+        => LoadLimitSet.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "TestFiles", "Load", "limits.json")), "limits.json", "built-in").Set!;
+
+    [Fact]
+    public void A_baseline_sets_each_axis_from_its_own_figure_and_says_where_it_came_from()
+    {
+        var set = BuiltIn();
+        var (based, changed) = set.WithBaseline(Baseline(0.65, 10.75), "1-RLT0200");
+        Assert.Equal(2, changed);
+        Assert.Equal(5, based.Limits.Single(l => l.Id == "pulse-dispatch-typical-ra").Max);       // 0.65 ms is under the floor
+        Assert.Contains("floor of 5 ms", based.Limits.Single(l => l.Id == "pulse-dispatch-typical-ra").Title);
+        Assert.Equal(11.9, based.Limits.Single(l => l.Id == "pulse-dispatch-typical-dec").Max);   // 10.75 ms plus 10%
+        Assert.Contains("1-RLT0200", based.Limits.Single(l => l.Id == "pulse-dispatch-typical-dec").Title);
         Assert.Contains("baseline 1-RLT0200", based.Origin);
-        Assert.Equal(12, set.Limits.Single(l => l.Id == "pulse-dispatch-typical").Max); // the original is not changed
-        Assert.Equal(set.Limits.Where(l => l.Id != "pulse-dispatch-typical").Select(l => (l.Id, l.Max)),
-            based.Limits.Where(l => l.Id != "pulse-dispatch-typical").Select(l => (l.Id, l.Max)));
+        Assert.Equal(12, set.Limits.Single(l => l.Id == "pulse-dispatch-typical-dec").Max);        // the original is not changed
+        var others = new[] { "pulse-dispatch-typical-ra", "pulse-dispatch-typical-dec" };
+        Assert.Equal(set.Limits.Where(l => !others.Contains(l.Id)).Select(l => (l.Id, l.Max)), based.Limits.Where(l => !others.Contains(l.Id)).Select(l => (l.Id, l.Max)));
+    }
+
+    [Fact]
+    public void An_axis_the_baseline_didnt_measure_keeps_its_limit_and_a_baseline_with_neither_changes_nothing()
+    {
+        var (onlyDec, one) = BuiltIn().WithBaseline(Baseline(null, 8), "1-RLT0200");
+        Assert.Equal(1, one);
+        Assert.Equal(12, onlyDec.Limits.Single(l => l.Id == "pulse-dispatch-typical-ra").Max);
+        Assert.Equal(9.0, onlyDec.Limits.Single(l => l.Id == "pulse-dispatch-typical-dec").Max);   // 8 ms plus 1 ms (10% is only 0.8)
+        var (same, none) = BuiltIn().WithBaseline(Baseline(null, null), "1-RLT0200");
+        Assert.Equal(0, none);
+        Assert.DoesNotContain("baseline", same.Origin);
     }
 
     [Theory]
@@ -74,9 +108,7 @@ public sealed class LoadLimitsTests
     [InlineData(60, 25, "ceiling")]    // a bad baseline can't make the limit outrageous
     public void A_baselines_limit_is_kept_between_the_floor_and_the_ceiling(double typical, double limit, string kept)
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "TestFiles", "Load", "limits.json");
-        var row = LoadLimitSet.Parse(File.ReadAllText(path), "limits.json", "built-in").Set!.WithBaseline(typical, "1-RLT0200")
-            .Limits.Single(l => l.Id == "pulse-dispatch-typical");
+        var row = BuiltIn().WithBaseline(Baseline(typical, typical), "1-RLT0200").Set.Limits.Single(l => l.Id == "pulse-dispatch-typical-dec");
         Assert.Equal(limit, row.Max);
         if (kept.Length == 0) Assert.DoesNotContain("kept to", row.Title);
         else Assert.Contains($"kept to the {kept}", row.Title);

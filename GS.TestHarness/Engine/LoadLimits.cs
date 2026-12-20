@@ -47,7 +47,7 @@ public sealed record LoadLimit
 
     public string Unit { get; init; } = "ms";
 
-    /// <summary>For a limit on the server's figures: which one (pulseDispatchP50, pulseDispatchSpread, pulseDispatchP99, pulseDispatchMax, pulseAccuracyP95, pulseAccuracyMax, processCpu, workingSetGrowth, health). One the harness doesn't read yet is shown as not measured.</summary>
+    /// <summary>For a limit on the server's figures: which one (pulseDispatchP50Ra, pulseDispatchP50Dec, pulseDispatchSpreadRa, pulseDispatchSpreadDec, pulseDispatchP50 and pulseDispatchSpread for the worse axis, pulseDispatchP99, pulseDispatchMax, pulseAccuracyP95, pulseAccuracyMax, processCpu, workingSetGrowth, health). One the harness doesn't read yet is shown as not measured.</summary>
     public string? Figure { get; init; }
 
     /// <summary>The limit only applies when the client is on the server's own PC.</summary>
@@ -72,31 +72,31 @@ public sealed record LoadLimitRow(string Id, string Title, string Limit, string?
 /// <summary>The limits a run is judged against, and the file they came from.</summary>
 public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, string Origin)
 {
-    /// <summary>The limit that is set from a baseline run on the same server (<c>--baseline</c>).</summary>
-    public const string TypicalDispatchId = "pulse-dispatch-typical";
-
-    /// <summary>A server's typical dispatch (the slower axis's median) from the figures of a run; null if the run has none.</summary>
-    public static double? TypicalDispatchOf(ServerFigures? server) => server is null ? null : server.Resolve("pulseDispatchP50", 0, 0).Value;
-
-    /// <summary>What a server may take for its typical dispatch, from the typical it showed in a clean baseline run: 10% more, or 1 ms more if that is larger, to a tenth of a millisecond.</summary>
+    /// <summary>What a server may take for a figure, from the figure it showed in a clean baseline run: 10% more, or 1 ms more if that is larger, to a tenth of a millisecond.</summary>
     public static double LimitFromBaseline(double typicalMs) => Math.Ceiling(Math.Max(typicalMs * 1.1, typicalMs + 1) * 10) / 10;
 
-    /// <summary>These limits with the typical dispatch limit set from a baseline run of the same server, so that a run is judged against its own server's normal and not one number for all.</summary>
-    public LoadLimitSet WithBaseline(double typicalMs, string reference)
+    /// <summary>
+    /// These limits with each one that has a <see cref="LoadLimit.BaselineMin"/> or <see cref="LoadLimit.BaselineMax"/> set from the same figure in a baseline run of the same server
+    /// (so each axis is judged against its own normal, not one number for all), and how many were set. A figure the baseline didn't measure leaves its limit as it was.
+    /// </summary>
+    public (LoadLimitSet Set, int Changed) WithBaseline(ServerFigures baseline, string reference)
     {
-        return this with
+        var changed = 0;
+        var limits = Limits.Select(l =>
         {
-            Limits = [.. Limits.Select(l => l.Id == TypicalDispatchId ? WithBaseline(l, typicalMs, reference) : l)],
-            Origin = $"{Origin}, typical dispatch from baseline {reference}"
-        };
+            if (l.Figure is null || (l.BaselineMin is null && l.BaselineMax is null) || baseline.Resolve(l.Figure, 0, 0).Value is not { } measured) return l;
+            changed++;
+            return WithBaseline(l, measured, reference);
+        }).ToList();
+        return (this with { Limits = limits, Origin = changed == 0 ? Origin : $"{Origin}, typical dispatch from baseline {reference}" }, changed);
     }
 
-    static LoadLimit WithBaseline(LoadLimit l, double typicalMs, string reference)
+    static LoadLimit WithBaseline(LoadLimit l, double measuredMs, string reference)
     {
-        var wanted = LimitFromBaseline(typicalMs);
+        var wanted = LimitFromBaseline(measuredMs);
         var max = Math.Min(Math.Max(wanted, l.BaselineMin ?? 0), l.BaselineMax ?? double.MaxValue);
         var kept = max > wanted ? $", kept to the floor of {Fmt(max)} ms" : max < wanted ? $", kept to the ceiling of {Fmt(max)} ms" : "";
-        return l with { Max = max, Title = $"Pulse dispatch inside the server, typical (the slower axis), against this server's baseline: {Fmt(typicalMs)} ms in {reference}, and a margin{kept}" };
+        return l with { Max = max, Title = $"{l.Title}, against this server's baseline: {Fmt(measuredMs)} ms in {reference}, and a margin{kept}" };
     }
 
     /// <summary>The methods of the interface the clients call; every other member the engine times is a property.</summary>

@@ -173,7 +173,7 @@ public sealed class LoadReportTests : IDisposable
         Assert.Equal(Outcome.Fail, property.Outcome);
         Assert.Contains("RightAscension", report.Load!.Limits.Single(l => l.Id == "property-get").Measured);
         // The limits that need the server, the emulator or the process are skipped as not measured, not passed.
-        Assert.Equal(Outcome.Skipped, report.Results.Single(r => r.Member == "pulse-dispatch-p99").Outcome);
+        Assert.Equal(Outcome.Skipped, report.Results.Single(r => r.Member == "pulse-dispatch-typical-ra").Outcome);
         Assert.Contains(report.Load.Limits, l => l.Id == "process-cpu" && l.Status == LoadLimitRow.NotMeasured);
         Assert.DoesNotContain(report.Load.Limits, l => l.Id == "cold-start"); // S9's
         Assert.Contains("| Property get, client on the same PC |", markdown);
