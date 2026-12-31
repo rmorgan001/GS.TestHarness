@@ -181,6 +181,8 @@ public sealed class ClientsChecks : ICheckGroup
         {
             r = await ctx.OpenSession!();
             await ConnectAsync(r);
+            // This client never disconnects: a device that counts clients still holds its connection afterwards.
+            ctx.Facts["ReleasedWithoutDisconnect"] = true;
             var gone = r;
             r = null;
             try { await gone.DisposeAsync(); }

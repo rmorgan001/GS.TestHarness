@@ -45,7 +45,7 @@ public sealed class DisconnectedChecks : ICheckGroup
                 fix: "Set Connecting back to false when disconnecting has finished.");
 
         var connected = await ctx.TryAsync(t => t.Connected);
-        if (connected is { Ok: true, Value: true } && !ctx.Fact("WasConnected"))
+        if (connected is { Ok: true, Value: true } && !ctx.Fact("WasConnected") && !ctx.Fact("ReleasedWithoutDisconnect"))
         {
             // Nobody held the device when the run started (Connected read false before connecting), and the run's own
             // extra clients have gone: there's no other client to keep it connected.
@@ -65,9 +65,14 @@ public sealed class DisconnectedChecks : ICheckGroup
         {
             // GSServer keeps the mount connected while any other client holds it, and an Alpaca device is one for
             // every client: then "disconnected" can't be observed from here.
+            var released = ctx.Fact("ReleasedWithoutDisconnect");
             ctx.Report("Disconnect", "Disconnect", Outcome.Info,
-                "Connected is still true after Disconnect(): the device is presumably held by another client, so the " +
-                "disconnected-state checks can't run. Disconnect the other clients (or restart the server) to run them.",
+                released
+                    ? "Connected is still true after Disconnect(): the Clients check released a client without calling Disconnect, " +
+                      "so a device that counts its clients still holds that connection. This is expected; the disconnected-state " +
+                      "checks can't run. Restart the server, or run without the Clients check, to run them."
+                    : "Connected is still true after Disconnect(): the device is presumably held by another client, so the " +
+                      "disconnected-state checks can't run. Disconnect the other clients (or restart the server) to run them.",
                 ms: disconnect.Ms);
             return;
         }
