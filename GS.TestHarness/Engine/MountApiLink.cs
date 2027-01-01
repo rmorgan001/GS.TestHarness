@@ -34,17 +34,25 @@ public sealed class MountApiLink : IDisposable
     /// <summary>Whether any of the ProgIDs is registered on this PC.</summary>
     public bool IsRegistered => _progIds.Any(id => Type.GetTypeFromProgID(id) is not null);
 
+    // One read at a time, and no release during a read: two reads at once would each make the object, and a release would pull it from under a read.
+    private readonly object _gate = new();
+    private bool _released;
+
     public Task<LinkFigures?> ReadAsync() => Task.Run<LinkFigures?>(() =>
     {
-        if (_api is null)
+        lock (_gate)
         {
-            var type = _progIds.Select(Type.GetTypeFromProgID).FirstOrDefault(t => t is not null)
-                       ?? throw new InvalidOperationException($"{_progIds.FirstOrDefault()} isn't registered.");
-            _api = Activator.CreateInstance(type) ?? throw new InvalidOperationException("The mount API couldn't be created.");
+            if (_released) throw new ObjectDisposedException(nameof(MountApiLink));
+            if (_api is null)
+            {
+                var type = _progIds.Select(Type.GetTypeFromProgID).FirstOrDefault(t => t is not null)
+                           ?? throw new InvalidOperationException($"{_progIds.FirstOrDefault()} isn't registered.");
+                _api = Activator.CreateInstance(type) ?? throw new InvalidOperationException("The mount API couldn't be created.");
+            }
+            dynamic api = _api;
+            dynamic stats = api.GetLinkStatistics();
+            return new LinkFigures { Express = Lane(stats.Express), Normal = Lane(stats.Normal) };
         }
-        dynamic api = _api;
-        dynamic stats = api.GetLinkStatistics();
-        return new LinkFigures { Express = Lane(stats.Express), Normal = Lane(stats.Normal) };
     });
 
     private static LaneFigures Lane(dynamic lane) => new()
@@ -57,7 +65,14 @@ public sealed class MountApiLink : IDisposable
 
     public void Dispose()
     {
-        if (_api is not null && Marshal.IsComObject(_api)) Marshal.ReleaseComObject(_api);
-        _api = null;
+        // A read that hangs in the server mustn't hang the release as well: after a short wait the object is left to the runtime.
+        if (!Monitor.TryEnter(_gate, TimeSpan.FromSeconds(5))) return;
+        try
+        {
+            _released = true;
+            if (_api is not null && Marshal.IsComObject(_api)) Marshal.ReleaseComObject(_api);
+            _api = null;
+        }
+        finally { Monitor.Exit(_gate); }
     }
 }

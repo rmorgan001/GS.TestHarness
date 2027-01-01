@@ -83,6 +83,9 @@ public sealed class SkyWatcherModel
     public PulseTracker Pulses { get; } = new();
     public Dictionary<char, long> Counts { get; } = [];
 
+    /// <summary>A copy of <see cref="Counts"/> taken while no command is being handled: safe to read while the link is busy.</summary>
+    public Dictionary<char, long> CountsSnapshot() { lock (_gate) return new Dictionary<char, long>(Counts); }
+
     /// <summary>An axis's position in steps from the datum.</summary>
     public double PositionOf(int axis) { lock (_gate) { Advance(_ticks()); return _axes[axis].Position; } }
 
@@ -103,7 +106,10 @@ public sealed class SkyWatcherModel
         {
             Advance(arrival);
             Counts[letter] = Counts.GetValueOrDefault(letter) + 1;
-            var reply = Execute(letter, axisNumber, data);
+            string reply;
+            // Data that isn't hex (line noise, a garbled command) is refused, as a controller would, not thrown at the link.
+            try { reply = Execute(letter, axisNumber, data); }
+            catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException) { reply = "!3"; }
             Observe(axisNumber, arrival);
             return reply;
         }
@@ -123,9 +129,11 @@ public sealed class SkyWatcherModel
 
     private void Advance(long now)
     {
+        // A command stamped before the last update (it waited in the queue) must not pull the clock back: the time
+        // between would be counted twice.
+        if (now <= _lastUpdate) return;
         var dt = (now - _lastUpdate) / (double)System.Diagnostics.Stopwatch.Frequency;
         _lastUpdate = now;
-        if (dt <= 0) return;
         foreach (var a in _axes)
         {
             if (!a.Running) continue;

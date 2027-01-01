@@ -66,6 +66,8 @@ window.gsNotify = {
                 osc.start(audio.currentTime + i * 0.22);
                 osc.stop(audio.currentTime + i * 0.22 + 0.18);
             });
+            // Browsers allow only a few live audio contexts: give this one back once both tones have played.
+            setTimeout(() => { try { audio.close(); } catch { /* already closed */ } }, 1000);
         } catch { /* no sound */ }
         if ('Notification' in window && Notification.permission === 'granted') {
             try { new Notification(title, { body }); } catch { /* not allowed here */ }

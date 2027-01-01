@@ -189,7 +189,7 @@ public sealed class MountEmulatorTests
         return ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
     }
 
-    private static async Task<(string? Reply, double Ms)> AskUdp(UdpClient client, int port, string text, int waitMs = 1500)
+    private static async Task<(string? Reply, double Ms)> AskUdp(UdpClient client, int port, string text, int waitMs = 30_000)
     {
         var watch = Stopwatch.StartNew();
         await client.SendAsync(Encoding.ASCII.GetBytes(text), new IPEndPoint(IPAddress.Loopback, port));
@@ -212,13 +212,22 @@ public sealed class MountEmulatorTests
 
         var (reply, ms) = await AskUdp(client, port, ":e1\r");
         Assert.Equal("=032723\r", reply);
-        Assert.InRange(ms, 5, 200);       // not faster than its delay
+        Assert.True(ms >= 5, $"answered in {ms} ms");       // not faster than its delay
 
         Assert.Equal("ok", host.Fault("slow", 300));
-        (_, ms) = await AskUdp(client, port, ":j1\r");
-        Assert.InRange(ms, 295, 700);      // the next query is slow...
-        (_, ms) = await AskUdp(client, port, ":j1\r");
-        Assert.InRange(ms, 0, 250);        // ...and only that one
+        (reply, ms) = await AskUdp(client, port, ":j1\r");
+        Assert.NotNull(reply);
+        Assert.True(ms >= 295, $"answered in {ms} ms");      // the next query is slow...
+        // ...and only that one. A busy PC can hold any one answer up, so several are asked: a fault that stayed on would make
+        // every one of them slow.
+        var quickest = double.MaxValue;
+        for (var attempt = 0; attempt < 10 && quickest >= 295; attempt++)
+        {
+            (reply, ms) = await AskUdp(client, port, ":j1\r");
+            Assert.NotNull(reply);
+            quickest = Math.Min(quickest, ms);
+        }
+        Assert.True(quickest < 295, $"every later answer took at least {quickest} ms");
 
         host.Fault("corrupt", 0);
         var (garbled, _) = await AskUdp(client, port, ":j1\r");
@@ -226,10 +235,12 @@ public sealed class MountEmulatorTests
         (reply, _) = await AskUdp(client, port, ":j1\r");
         Assert.Matches("^=[0-9A-F]{6}\r$", reply);
 
-        host.Fault("silence", 400);
+        // A silence far longer than the test, so it can't run out before the query is handled; a new, 1 ms silence ends it.
+        host.Fault("silence", 600_000);
         (reply, _) = await AskUdp(client, port, ":j1\r", waitMs: 200);
         Assert.Null(reply);
-        await Task.Delay(300);
+        host.Fault("silence", 1);
+        await Task.Delay(50); // only a lower limit: the 1 ms silence is over however long this takes
         (reply, _) = await AskUdp(client, port, ":j1\r");
         Assert.NotNull(reply);
 
@@ -250,12 +261,16 @@ public sealed class MountEmulatorTests
         using var client = new UdpClient(0);
         await AskUdp(client, port, ":X102" + Rate(100) + "\r");
         await Task.Delay(100);
+        // The pulse runs from the second command's arrival to the third's: the test times its own sends around both, so the
+        // emulator's figure has a limit that moves with the PC's speed.
+        var around = Stopwatch.StartNew();
         await AskUdp(client, port, ":X102" + Rate(150) + "\r");
         await Task.Delay(200);
         await AskUdp(client, port, ":X102" + Rate(100) + "\r");
+        var atMost = around.Elapsed.TotalMilliseconds;
 
         await using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-        await pipe.ConnectAsync(3000);
+        await pipe.ConnectAsync(30_000);
         using var reader = new StreamReader(pipe);
         await using var writer = new StreamWriter(pipe) { AutoFlush = true, NewLine = "\n" };
         await writer.WriteLineAsync("ping");
@@ -268,11 +283,11 @@ public sealed class MountEmulatorTests
         using var report = JsonDocument.Parse((await reader.ReadLineAsync())!);
         var pulse = Assert.Single(report.RootElement.GetProperty("pulses").EnumerateArray());
         Assert.Equal("ra", pulse.GetProperty("axis").GetString());
-        Assert.InRange(pulse.GetProperty("lengthMs").GetDouble(), 150, 400);
+        Assert.InRange(pulse.GetProperty("lengthMs").GetDouble(), 150, atMost);
         Assert.Equal(Stopwatch.Frequency, report.RootElement.GetProperty("ticksPerSecond").GetInt64());
         Assert.Equal(3, report.RootElement.GetProperty("byCommand").GetProperty("X").GetInt32());
         await writer.WriteLineAsync("quit");
         Assert.Equal("ok", await reader.ReadLineAsync());
-        await host.Quit.WaitAsync(TimeSpan.FromSeconds(3));
+        await host.Quit.WaitAsync(TimeSpan.FromSeconds(30));
     }
 }

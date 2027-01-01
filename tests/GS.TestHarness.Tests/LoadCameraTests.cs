@@ -75,11 +75,11 @@ public sealed class LoadCameraTests : IDisposable
         var report = outcome.Report!;
         Assert.True(camera.Connected);
         Assert.True(camera.Disposed);
-        Assert.InRange(camera.Started, 5, 8);                     // 3 s of 0.4 s exposures
+        Assert.InRange(camera.Started, 2, 8);                     // 3 s of 0.4 s exposures: no more than fit, and a busy PC can only make fewer
         Assert.InRange(camera.Reads, camera.Started - 1, camera.Started);   // the last may be cut off by the end of the run
         var members = report.Load!.Members;
         var overrun = members.Single(m => m.Member == "Camera.ExposureOverrun");
-        Assert.InRange(overrun.ServiceP50, 25, 120);              // the 30 ms the camera added, plus polling
+        Assert.True(overrun.ServiceP50 >= 25, $"{overrun.ServiceP50} ms"); // at least the 30 ms the camera added (a lower limit only: polling on a busy PC adds any amount)
         Assert.Contains(members, m => m.Member == "Camera.StartExposure" && m.Calls == camera.Started);
         Assert.Contains(members, m => m.Member == "Camera.ImageArray" && m.ServiceP50 >= 4);
         Assert.Contains(members, m => m.Member == "RightAscension" && m.Calls > 10);

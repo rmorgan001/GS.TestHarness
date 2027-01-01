@@ -143,7 +143,7 @@ else
                     @if (r.Reference is not null)
                     {
                         <dt>Reference</dt>
-                        <dd><a href="@r.Reference" target="_blank" rel="noopener">@r.Reference</a></dd>
+                        <dd>@if (IsWebLink(r.Reference)) { <a href="@r.Reference" target="_blank" rel="noopener">@r.Reference</a> } else { <span>@r.Reference</span> }</dd>
                     }
                     <dt>Found in</dt>
                     <dd>
@@ -183,6 +183,10 @@ else
 }
 
 @code {
+    // A reference comes from a saved report file: only a web address becomes a link (never javascript: and the like).
+    private static bool IsWebLink(string? text) => text is not null
+        && (text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || text.StartsWith("http://", StringComparison.OrdinalIgnoreCase));
+
     private static readonly Outcome[] Problems = [Outcome.Fail, Outcome.Error, Outcome.Warning];
 
     private RecommendationSet? _set;
@@ -204,10 +208,11 @@ else
     protected override async Task OnInitializedAsync()
     {
         _lastRun = Runs.LastReport?.Id;
-        _all = await Store.ListAsync();
+        // Before the wait: a page left while the list loads is disposed first, and a later subscription would never be removed.
         Runs.Changed += OnRunsChanged;
         State.Changed += OnStateChanged;
         Nav.LocationChanged += OnLocationChanged;
+        _all = await Store.ListAsync();
     }
 
     protected override void OnParametersSet() => BuildForAddress();

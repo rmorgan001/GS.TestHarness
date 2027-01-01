@@ -122,7 +122,19 @@ public static partial class AreaDiagnostics
         var shared = cAfterB.Connected == false;
         string pattern, fix = "";
         Outcome outcome;
-        if (counts && cAfterB.Answers && aAfterAll?.Connected != false)
+        if (counts && cAfterB.Answers && aAfterAll is null)
+        {
+            // The sequence stopped before the last step: what was seen looks right, but it wasn't all seen.
+            pattern = "one client's Disconnect left the others connected and answering, but the sequence stopped before the last step";
+            outcome = Outcome.Error;
+        }
+        else if (!counts && !shared && cAfterB.Connected == true)
+        {
+            pattern = $"after one client disconnected, the other clients disagree: one reads Connected true, this run's client reads {aAfterB.ConnectedText}";
+            outcome = Outcome.Fail;
+            fix = "Every client must read the same Connected for a shared device (or each its own, if the device counts its clients).";
+        }
+        else if (counts && cAfterB.Answers && aAfterAll?.Connected != false)
         {
             pattern = "the device now counts its clients: one client's Disconnect leaves the others connected and answering";
             outcome = Outcome.Info;
@@ -306,14 +318,25 @@ public static partial class AreaDiagnostics
         var actual = new StringBuilder();
         var throws = new List<string>();
         var missing = new List<string>();
+        var unanswered = new List<string>();
         foreach (var path in new[] { "setup", $"setup/v1/telescope/{ctx.Target.DeviceNumber}/setup" })
         {
             var r = await ProtocolChecks.GetAsync(ctx, http, path);
             var html = r.Status == HttpStatusCode.OK && (r.ContentType?.Contains("html", StringComparison.OrdinalIgnoreCase) ?? false);
             var error = (int)r.Status >= 500 ? ErrorIn(r.Body) : null;
             actual.AppendLine($"GET /{path}: {(r.Error is not null ? r.Shown : $"HTTP {(int)r.Status} {r.ContentType}")}{(error is null ? "" : $": {error}")}");
-            if ((int)r.Status >= 500) throws.Add($"/{path}");
+            // No HTTP answer at all (a timeout, a refused connection) says nothing about whether the page exists.
+            if (r.Error is not null) unanswered.Add($"/{path}");
+            else if ((int)r.Status >= 500) throws.Add($"/{path}");
             else if (!html) missing.Add($"/{path}");
+        }
+        if (unanswered.Count > 0 && throws.Count == 0 && missing.Count == 0)
+        {
+            ctx.Report("Alpaca.Setup", "Alpaca server", Outcome.Error,
+                $"The setup page{(unanswered.Count == 1 ? "" : "s")} {string.Join(" and ", unanswered)} couldn't be requested: the server gave no HTTP answer.",
+                expected: said + "\n\nExpected: HTTP 200 with an HTML page at /setup and /setup/v1/telescope/{n}/setup.",
+                actual: actual.ToString().TrimEnd());
+            return;
         }
 
         // The server's page and the telescope's (a shared setup controller holds every device's routes).

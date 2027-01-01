@@ -43,7 +43,9 @@ public sealed class TrackingChecks : ICheckGroup
             ctx.Report("Prepare", "AtPark", Outcome.Skipped, "The mount is parked, so tracking can't be measured.");
             return;
         }
-        var wasTracking = (await ctx.TryAsync(t => t.Tracking)).Value;
+        // A read that failed says nothing about the state: tracking is then left alone at the end, not "restored" to false.
+        var trackingRead = await ctx.TryAsync(t => t.Tracking);
+        var wasTracking = trackingRead.Value;
         var rate = await ctx.TryAsync(t => t.TrackingRate);
         try
         {
@@ -80,7 +82,7 @@ public sealed class TrackingChecks : ICheckGroup
             if (c.CanSetRightAscensionRate) await ctx.TryAsync(t => t.RightAscensionRate = 0);
             if (c.CanSetDeclinationRate) await ctx.TryAsync(t => t.DeclinationRate = 0);
             if (rate.Ok) await ctx.TryAsync(t => t.TrackingRate = rate.Value);
-            if (c.CanSetTracking) await ctx.TryAsync(t => t.Tracking = wasTracking);
+            if (c.CanSetTracking && trackingRead.Ok) await ctx.TryAsync(t => t.Tracking = wasTracking);
         }
     }
 

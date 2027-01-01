@@ -105,7 +105,7 @@ public sealed class LoadGeneratorSet : IAsyncDisposable
         timeout.CancelAfter(TimeSpan.FromMinutes(3));
         string? line;
         try { line = await process.StandardOutput.ReadLineAsync(timeout.Token); }
-        catch (OperationCanceledException) { throw new InvalidOperationException($"The {args[1]} load generator didn't start in time."); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new InvalidOperationException($"The {args[1]} load generator didn't start in time."); }
         if (line is null || !line.StartsWith("ready", StringComparison.Ordinal))
         {
             var why = line?.StartsWith("failed:", StringComparison.Ordinal) == true ? line[7..].Trim() : (await process.StandardError.ReadToEndAsync(CancellationToken.None)).Trim();
@@ -172,7 +172,13 @@ public sealed class LoadGeneratorSet : IAsyncDisposable
                 using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(20));
                 await child.WaitForExitAsync(wait.Token);
             }
-            catch (OperationCanceledException) { Kill(child); }
+            catch (OperationCanceledException)
+            {
+                Kill(child);
+                // Its files can't be removed until it has really gone.
+                try { child.WaitForExit(5000); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { /* never started, or already gone */ }
+            }
             child.Dispose();
         }
         foreach (var folder in _folders)

@@ -32,7 +32,9 @@ public static class Discovery
         using var discovery = new AlpacaDiscovery();
         discovery.StartDiscovery(numberOfPolls: 2, pollInterval: 100, discoveryPort: 32227, discoveryDuration: 2.0,
             resolveDnsName: false, useIpV4: true, useIpV6: false);
-        while (!discovery.DiscoveryComplete) await Task.Delay(50);
+        // Discovery lasts two seconds; the limit only keeps a library that never says it has finished from searching for ever.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (!discovery.DiscoveryComplete && watch.Elapsed < TimeSpan.FromSeconds(30)) await Task.Delay(50);
 
         var perServer = await Task.WhenAll(discovery.GetAlpacaDevices().Select(async server =>
         {

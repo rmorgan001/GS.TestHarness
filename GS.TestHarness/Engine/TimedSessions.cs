@@ -71,13 +71,16 @@ internal static class TimedRun
                 return new Raw<T>(default, ex, start, Stopwatch.GetTimestamp());
             }
         });
+        TimedCall<T> Answered(Raw<T> raw) => new(raw.Value, raw.Error, Between(raw.Start, raw.End), Between(queuedAt, raw.Start));
         try
         {
-            var raw = (Raw<T>)(await work.WaitAsync(timeout))!;
-            return new TimedCall<T>(raw.Value, raw.Error, Between(raw.Start, raw.End), Between(queuedAt, raw.Start));
+            return Answered((Raw<T>)(await work.WaitAsync(timeout))!);
         }
-        catch (TimeoutException) when (!work.IsCompleted)
+        catch (TimeoutException)
         {
+            // The call can answer in the moment after the wait gave up: that is an answer, and it mustn't leave as an exception.
+            if (work.IsCompletedSuccessfully) return Answered((Raw<T>)work.Result!);
+            if (work.IsFaulted) return new TimedCall<T>(default, work.Exception!.GetBaseException(), TimeSpan.Zero, TimeSpan.Zero);
             return new TimedCall<T>(default, new CallTimeoutException(timeout), timeout, TimeSpan.Zero);
         }
         catch (ObjectDisposedException ex)

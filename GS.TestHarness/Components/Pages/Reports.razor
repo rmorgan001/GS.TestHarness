@@ -210,9 +210,10 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        // Before the wait: a page left while the list loads is disposed first, and a later subscription would never be removed.
+        Nav.LocationChanged += OnLocationChanged;
         _all = await Store.ListAsync();
         Index();
-        Nav.LocationChanged += OnLocationChanged;
     }
 
     protected override void OnParametersSet() => ShowForAddress();

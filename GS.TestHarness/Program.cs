@@ -126,7 +126,17 @@ app.MapGet("/download/{id}.json", async (string id, ReportStore store) =>
         : Results.NotFound());
 
 // Disconnect what the sidebar's Connect button connected, so drivers that count clients don't stay connected.
-app.Lifetime.ApplicationStopping.Register(() => app.Services.GetRequiredService<ConnectionService>().DisconnectAll());
+// A run under way is stopped first and given a little time to put things back, release its clients and save its report.
+app.Lifetime.ApplicationStopping.Register(() =>
+{
+    var runs = app.Services.GetRequiredService<RunService>();
+    if (runs.IsRunning)
+    {
+        runs.Stop();
+        SpinWait.SpinUntil(() => !runs.IsRunning, TimeSpan.FromSeconds(10));
+    }
+    app.Services.GetRequiredService<ConnectionService>().DisconnectAll();
+});
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

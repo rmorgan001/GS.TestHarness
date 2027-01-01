@@ -123,7 +123,7 @@ public static class AgentBrief
         {
             foreach (var run in set.Runs.Where(r => r.Target.Codebase == codebase))
             {
-                sb.AppendLine($"- **{codebase.ServerDescription()}**: {RecommendationBuilder.Inline(run.Label)} at {RecommendationBuilder.Inline(run.Target.Display)}, report {run.Reference} ({run.Started:yyyy-MM-dd HH:mm})");
+                sb.AppendLine($"- **{codebase.ServerDescription()}**: {RecommendationBuilder.Inline(run.Label)} at {RecommendationBuilder.Inline(run.Target.Display)}, report {run.Reference} ({run.Started.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)})");
                 sb.AppendLine($"  - Check again with: {RecommendationBuilder.Code(CommandFor(run))}");
             }
         }

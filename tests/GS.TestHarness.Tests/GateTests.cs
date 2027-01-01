@@ -34,7 +34,13 @@ public class GateTests
             // The mount has been used: it is pointing somewhere, not at home.
             fake.Connect();
             fake.SlewToCoordinatesAsync(1, 10);
-            await Task.Delay(1500);
+            // Wait for the slew to end, however long this PC takes over it.
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (fake.Slewing)
+            {
+                if (waited.Elapsed > TimeSpan.FromSeconds(30)) throw new TimeoutException("The fake mount's slew didn't end in 30 s.");
+                await Task.Delay(20);
+            }
         }
         await using var session = new DirectSession(fake);
         var clients = 0;

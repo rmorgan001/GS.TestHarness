@@ -87,8 +87,11 @@ public sealed class LoadTabTests : IDisposable
     {
         var (run, store) = Create();
         var finished = Finished(run);
+        // Stop when the run says its load is under way, not after a fixed wait.
+        var underWay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        run.Changed += () => { if (run.LoadProgress is not null) underWay.TrySetResult(); };
         Assert.True(run.StartLoad(Target, Codebase.GSServer, new RunOptions { CallTimeoutSeconds = 5 }, new LoadArgs { Scenario = "T" }, Scenario(60)));
-        await Task.Delay(700);
+        await underWay.Task.WaitAsync(TimeSpan.FromSeconds(30));
         run.Stop();
         await finished;
         var report = Assert.IsType<RunReport>(run.LastReport);

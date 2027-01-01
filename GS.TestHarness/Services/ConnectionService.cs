@@ -35,6 +35,17 @@ public sealed class ConnectionService(ILogger<ConnectionService> log)
     /// <summary>Raised (on any thread) when a server connects, disconnects or starts doing either.</summary>
     public event Action? Changed;
 
+    /// <summary>Tells every listener, each on its own: one that throws (a page whose circuit has closed) mustn't break the caller's state.</summary>
+    private void RaiseChanged()
+    {
+        if (Changed is not { } changed) return;
+        foreach (var listener in changed.GetInvocationList().Cast<Action>())
+        {
+            try { listener(); }
+            catch (Exception ex) { log.LogDebug(ex, "A listener of the connection changes failed."); }
+        }
+    }
+
     public bool IsConnected(string id)
     {
         lock (_gate) return _sessions.ContainsKey(id);
@@ -52,7 +63,7 @@ public sealed class ConnectionService(ILogger<ConnectionService> log)
         {
             if (!_testing.Add(id)) throw new InvalidOperationException("This server is already being tested.");
         }
-        Changed?.Invoke();
+        RaiseChanged();
         try
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -83,7 +94,7 @@ public sealed class ConnectionService(ILogger<ConnectionService> log)
             }
             _testing.Remove(id);
         }
-        Changed?.Invoke();
+        RaiseChanged();
     }
 
     /// <summary>Connects (V4 Connect, falling back to Connected = true); returns whether the device reports connected.</summary>
@@ -125,7 +136,7 @@ public sealed class ConnectionService(ILogger<ConnectionService> log)
             if (!_sessions.Remove(id, out session)) return false;
             _busy.Add(id);
         }
-        Changed?.Invoke();
+        RaiseChanged();
         try
         {
             return await session.ReleaseAsync(Timeout);
@@ -164,13 +175,13 @@ public sealed class ConnectionService(ILogger<ConnectionService> log)
             if (_testing.Contains(id)) throw new InvalidOperationException("This server is being tested; stop the run before connecting it.");
             if (_sessions.ContainsKey(id) || !_busy.Add(id)) return false;
         }
-        Changed?.Invoke();
+        RaiseChanged();
         return true;
     }
 
     private void End(string id)
     {
         lock (_gate) _busy.Remove(id);
-        Changed?.Invoke();
+        RaiseChanged();
     }
 }

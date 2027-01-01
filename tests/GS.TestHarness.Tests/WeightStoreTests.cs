@@ -19,6 +19,14 @@ using Xunit;
 
 namespace GS.TestHarness.Tests;
 
+/// <summary>
+/// The weights and the limit are one static set for the whole process, and these tests change them, so this collection runs
+/// apart from every other test: nothing else reads a weight or the limit while one of these has it changed.
+/// </summary>
+[CollectionDefinition("TestWeights", DisableParallelization = true)]
+public sealed class TestWeightsCollection;
+
+[Collection("TestWeights")]
 public class WeightStoreTests
 {
     // A test nothing else here depends on, since the weights are shared by every test running at once.

@@ -41,9 +41,12 @@ public sealed class LoadTierTests : IDisposable
     private const string Health = """[ { "name": "pulseAccuracy", "status": "ok", "value": 1.1, "unit": "ms", "amber": 2, "red": 10, "sinceUtc": "2026-12-19T03:12:44Z", "amberSeconds": 0.0, "redSeconds": 0.0 } ]""";
     private const string Process = """{ "cpuPercent": 6.2, "workingSetMb": 182, "privateMb": 150, "gcPauseMsMax": 1.8, "gcPauseMsTotal": 12, "gen2Collections": 3, "threadPoolQueueLength": 0, "threads": 41, "handles": 612, "uptimeSeconds": 900 }""";
 
+    // Numbers go into the JSON with a point whatever this PC's region says.
+    private static string Json(double value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     private static string Pulses(double lockWaitP99, double wakeP99, double dispatchP99) => $$"""
-        { "ra": { "count": 412, "refused": 0, "lockWait": { "p50": 0.02, "p95": 0.1, "p99": {{lockWaitP99}}, "max": {{lockWaitP99 * 1.2}} }, "wake": { "p50": 0.05, "p95": 0.2, "p99": {{wakeP99}}, "max": 1.4 },
-                  "dispatch": { "p50": 0.6, "p95": 1.3, "p99": {{dispatchP99}}, "max": {{dispatchP99 * 1.2}} }, "accuracy": { "p95": 0.4, "max": 1.0 } } }
+        { "ra": { "count": 412, "refused": 0, "lockWait": { "p50": 0.02, "p95": 0.1, "p99": {{Json(lockWaitP99)}}, "max": {{Json(lockWaitP99 * 1.2)}} }, "wake": { "p50": 0.05, "p95": 0.2, "p99": {{Json(wakeP99)}}, "max": 1.4 },
+                  "dispatch": { "p50": 0.6, "p95": 1.3, "p99": {{Json(dispatchP99)}}, "max": {{Json(dispatchP99 * 1.2)}} }, "accuracy": { "p95": 0.4, "max": 1.0 } } }
         """;
 
     private static FakeTelescope Server(double lockWait, double wake, double dispatch, string? process = null)

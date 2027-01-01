@@ -23,9 +23,10 @@ namespace GS.TestHarness.Services;
 /// Shows popup dialogs for one browser tab (scoped), one at a time, as in GS.Point3DWeb: a caller awaits
 /// <see cref="ShowAsync"/>; the DialogHost in the layout renders <see cref="Current"/>.
 /// </summary>
-public sealed class DialogService
+public sealed class DialogService : IDisposable
 {
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
+    private volatile bool _disposed;
 
     public DialogModel? Current { get; private set; }
 
@@ -37,23 +38,48 @@ public sealed class DialogService
         await _oneAtATime.WaitAsync();
         try
         {
+            // The tab has gone: nobody can answer, so the caller carries on (and cleans up) as if it were declined.
+            if (_disposed)
+            {
+                dialog.Close(false);
+                return false;
+            }
             Current = dialog;
-            Changed?.Invoke();
+            RaiseChanged();
+            if (_disposed) dialog.Close(false);
             return await dialog.Result;
         }
         finally
         {
             Current = null;
-            Changed?.Invoke();
-            _oneAtATime.Release();
+            try { RaiseChanged(); }
+            finally { _oneAtATime.Release(); }
         }
+    }
+
+    /// <summary>Tells every listener, each on its own, so one that throws doesn't keep the next dialog from showing.</summary>
+    private void RaiseChanged()
+    {
+        if (Changed is not { } changed) return;
+        foreach (var listener in changed.GetInvocationList().Cast<Action>())
+        {
+            try { listener(); }
+            catch (Exception) { /* a listener whose page has gone */ }
+        }
+    }
+
+    /// <summary>The tab's circuit has ended: the open dialog and any waiting their turn are closed as declined, so their callers return.</summary>
+    public void Dispose()
+    {
+        _disposed = true;
+        Current?.Close(false);
     }
 
     /// <summary>Tells the user something (one OK button).</summary>
     public Task ShowMessageAsync(string message, string title = "GS Test Harness")
         => ShowAsync(new ConfirmDialogModel(title, message, "OK", null));
 
-    public void Refresh() => Changed?.Invoke();
+    public void Refresh() => RaiseChanged();
 }
 
 /// <summary>A dialog's state; closing it completes <see cref="Result"/> (true for accept).</summary>

@@ -103,7 +103,12 @@ public sealed class ProtocolChecks : ICheckGroup
             using var response = await http.SendAsync(request, ctx.Token);
             var body = await response.Content.ReadAsStringAsync(ctx.Token);
             JsonElement? json = null;
-            try { json = JsonDocument.Parse(body).RootElement.Clone(); } catch (JsonException) { }
+            try
+            {
+                using var document = JsonDocument.Parse(body);
+                json = document.RootElement.Clone();
+            }
+            catch (JsonException) { }
             return new Reply(response.StatusCode, json, body, watch.Elapsed.TotalMilliseconds, response.Content.Headers.ContentType?.MediaType, null);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ctx.Token.IsCancellationRequested)
@@ -313,6 +318,15 @@ public sealed class ProtocolChecks : ICheckGroup
     {
         async Task Expect400(string id, string member, string what, Reply reply, string fix, Outcome otherwise = Outcome.Fail, params string[] patterns)
         {
+            if (reply.Error is not null)
+            {
+                // No HTTP answer at all (a timeout or a dropped connection) is not a wrong status code.
+                ctx.Report(id, member, Outcome.Error, $"{what}: the server gave no HTTP answer.",
+                    expected: "HTTP 400 Bad Request", actual: reply.Shown, ms: reply.Ms, reference: ApiReference,
+                    fix: "The server must answer a request it can't accept with HTTP 400; it must not hang or drop the connection.",
+                    sourcePatterns: patterns);
+                return;
+            }
             var ok = reply.Status == HttpStatusCode.BadRequest;
             ctx.Report(id, member, ok ? Outcome.Pass : otherwise, ok ? $"{what}: HTTP 400, as required." : $"{what}: not refused with HTTP 400.",
                 expected: "HTTP 400 Bad Request", actual: reply.Shown, ms: reply.Ms, reference: ApiReference, fix: fix, sourcePatterns: patterns);
@@ -397,6 +411,14 @@ public sealed class ProtocolChecks : ICheckGroup
         foreach (var method in new[] { HttpMethod.Post, HttpMethod.Delete })
         {
             var r = await SendAsync(ctx, http, method, $"{device}/name?ClientID=7&ClientTransactionID=22");
+            if (r.Error is not null)
+            {
+                ctx.Report($"BadRequest.Method{method.Method}", $"{method.Method} request", Outcome.Error,
+                    $"{method.Method} to a device member got no HTTP answer.",
+                    expected: "HTTP 405 (or 400/404)", actual: r.Shown, reference: ApiReference,
+                    fix: "A request with the wrong HTTP method must be refused with 405 Method Not Allowed; it must not hang or drop the connection.");
+                continue;
+            }
             var ok = r.Status is HttpStatusCode.MethodNotAllowed or HttpStatusCode.BadRequest or HttpStatusCode.NotFound;
             ctx.Report($"BadRequest.Method{method.Method}", $"{method.Method} request", ok ? Outcome.Pass : (int)r.Status >= 500 ? Outcome.Fail : Outcome.Warning,
                 ok ? $"{method.Method} to a device member is refused (HTTP {(int)r.Status})." : $"{method.Method} to a device member got HTTP {(int)r.Status}.",
@@ -485,7 +507,22 @@ public sealed class ProtocolChecks : ICheckGroup
             }
         }
 
-        bool Ours(string reply) => reply.Contains($"\"AlpacaPort\":{ctx.Target.Port}") || reply.Contains($"\"AlpacaPort\": {ctx.Target.Port}");
+        // The port as a number read from the JSON: a text match would take port 80 for 8080, and miss other spacing.
+        bool Ours(string reply)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(reply);
+                return document.RootElement.ValueKind == JsonValueKind.Object
+                       && document.RootElement.TryGetProperty("AlpacaPort", out var advertised)
+                       && advertised.ValueKind == JsonValueKind.Number
+                       && advertised.TryGetInt32(out var port) && port == ctx.Target.Port;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
 
         var v4Broadcasts = IPv4BroadcastAddresses(networkIssues);
         var v4 = await AskIPv4Async(v4Broadcasts);

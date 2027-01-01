@@ -234,7 +234,11 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
         // Tier 1 always first: a deeper run only follows up the tier below's findings.
         if (Tiers.Problem(options, followsUp, conformU is not null) is { } problem)
         {
-            Status = $"Can't run tier {options.Tier}: {problem}";
+            // A refused start mustn't overwrite the status of a run that is under way.
+            lock (_gate)
+            {
+                if (!IsRunning) Status = $"Can't run tier {options.Tier}: {problem}";
+            }
             RaiseChanged();
             return false;
         }
@@ -574,7 +578,7 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
         try
         {
             await using var session = home.Open(target, options, telescope);
-            status = await session.GoHomeAsync();
+            status = await session.GoHomeAsync(token);
             _connected = status.Error is null;
         }
         catch (Exception ex)
@@ -603,9 +607,19 @@ public sealed class RunService(TestRunner runner, ReportStore store, HomeService
         try
         {
             log.LogInformation("Run started: {Target}, tier {Tier}, motion {Motion}", target.Display, options.Tier, options.AllowMotion);
-            var previous = await store.LatestForAsync(target);
-            // What the summary compares with and the clock estimates from: a like-for-like run, not just the newest one.
-            PreviousReport = (await store.ListAsync()).FirstOrDefault(r => ReportStore.Comparable(r, target, options.Tier, conformU is not null));
+            // Earlier reports are only for comparison: a report store that can't be read mustn't be reported as a device that
+            // can't be opened, nor keep the run from happening.
+            RunReport? previous = null;
+            try
+            {
+                previous = await store.LatestForAsync(target);
+                // What the summary compares with and the clock estimates from: a like-for-like run, not just the newest one.
+                PreviousReport = (await store.ListAsync()).FirstOrDefault(r => ReportStore.Comparable(r, target, options.Tier, conformU is not null));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogWarning(ex, "Earlier reports couldn't be read; the run goes on without them: {Error}", ex.Message);
+            }
             RaiseChanged();
             report = await runner.RunAsync(session, target, options,
                 r =>

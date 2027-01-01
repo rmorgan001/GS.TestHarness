@@ -50,7 +50,12 @@ public abstract class LinkBase : IEmulatorLink
             try
             {
                 await foreach (var (command, arrival, reply) in _queue.Reader.ReadAllAsync(_stop.Token))
-                    await onCommand(command, arrival, reply);
+                {
+                    // One command that fails (a reply that couldn't be written, text the mount can't read) goes unanswered,
+                    // as on a real link; the commands after it are still handled.
+                    try { await onCommand(command, arrival, reply); }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !_stop.IsCancellationRequested) { }
+                }
             }
             catch (OperationCanceledException) { }
         });

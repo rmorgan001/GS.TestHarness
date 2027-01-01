@@ -35,7 +35,26 @@ if (Has("--help") || (!Has("--serial") && !Has("--udp")))
 
 if (OperatingSystem.IsWindows()) timeBeginPeriod(1);
 
-var baud = int.TryParse(Value("--baud"), out var b) ? b : 115_200;
+// A bad argument is said on the first line, where the harness looks for "ready" or "failed:".
+int Bad(string problem)
+{
+    Console.Out.WriteLine("failed: " + problem);
+    Console.Out.Flush();
+    return 2;
+}
+var baud = 115_200;
+if (Has("--baud") && !int.TryParse(Value("--baud"), out baud)) return Bad("--baud must be followed by a whole number.");
+if (Has("--serial") && (Value("--serial") is not { } named || named.StartsWith("--", StringComparison.Ordinal)))
+    return Bad("--serial must be followed by a port name, such as COM22.");
+var firmware = (Value("--firmware") ?? "3.39").Split('.');
+var firmwareMinor = 0;
+if (!int.TryParse(firmware[0], out var firmwareMajor) || (firmware.Length > 1 && !int.TryParse(firmware[1], out firmwareMinor)))
+    return Bad("--firmware must be followed by a version such as 3.39.");
+var delay = (Value("--delay") ?? "1:2").Split(':');
+if (!double.TryParse(delay[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var delayMin)
+    || !double.TryParse(delay[^1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var delayMax))
+    return Bad("--delay must be followed by milliseconds as min:max, such as 1:2.");
+
 IEmulatorLink link;
 if (Value("--serial") is { } port)
 {
@@ -48,10 +67,8 @@ if (Value("--serial") is { } port)
 }
 else link = new UdpLink(int.TryParse(Value("--udp"), out var udp) ? udp : 11880);
 
-var firmware = (Value("--firmware") ?? "3.39").Split('.');
-var spec = new MountSpec { FirmwareMajor = int.Parse(firmware[0]), FirmwareMinor = firmware.Length > 1 ? int.Parse(firmware[1]) : 0 };
-var delay = (Value("--delay") ?? "1:2").Split(':');
-var options = new EmulatorOptions { DelayMinMs = double.Parse(delay[0], System.Globalization.CultureInfo.InvariantCulture), DelayMaxMs = double.Parse(delay[^1], System.Globalization.CultureInfo.InvariantCulture), Baud = baud };
+var spec = new MountSpec { FirmwareMajor = firmwareMajor, FirmwareMinor = firmwareMinor };
+var options = new EmulatorOptions { DelayMinMs = delayMin, DelayMaxMs = delayMax, Baud = baud };
 
 await using var host = new EmulatorHost(link, new SkyWatcherModel(spec), options);
 try { host.Start(); }

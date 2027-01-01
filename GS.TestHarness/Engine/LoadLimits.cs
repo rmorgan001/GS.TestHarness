@@ -139,6 +139,12 @@ public sealed record LoadLimitSet(IReadOnlyList<LoadLimit> Limits, string File, 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var l in limits)
         {
+            // JSON null gets past the types: say so here, not as a crash after the run.
+            if (l is null || l.Id is null || l.Source is null || l.Measure is null || l.Unit is null || l.Members is null || l.Scenarios is null)
+            {
+                problems.Add($"{file}: {(l?.Id is { Length: > 0 } id ? "limit " + id : "a limit")}: id, source, measure, unit, members and scenarios can't be null.");
+                continue;
+            }
             var name = l.Id.Length == 0 ? "a limit with no id" : $"limit {l.Id}";
             if (l.Id.Length == 0 || !seen.Add(l.Id)) problems.Add($"{file}: {name}: ids must be given, and be different.");
             if (l.Source is not ("client" or "server" or "emulator" or "process" or "health" or "mount"))

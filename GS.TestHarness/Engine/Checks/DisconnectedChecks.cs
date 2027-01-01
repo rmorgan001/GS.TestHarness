@@ -39,8 +39,14 @@ public sealed class DisconnectedChecks : ICheckGroup
                 ms: disconnect.Ms, fix: "Disconnect() must not fail on a connected device.");
             return;
         }
-        var finished = await ctx.WaitUntilAsync(t => !t.Connecting, TimeSpan.FromSeconds(30), 100);
-        if (!finished)
+        // Read once first: a Connecting that raises an error isn't "still true", and waiting 30 s on it tells nothing.
+        var connecting = await ctx.TryAsync(t => t.Connecting);
+        var finished = !connecting.Ok || await ctx.WaitUntilAsync(t => !t.Connecting, TimeSpan.FromSeconds(30), 100);
+        if (!connecting.Ok)
+            ctx.Report("Connecting.AfterDisconnect", "Connecting", Outcome.Fail, "Connecting couldn't be read after Disconnect().",
+                actual: connecting.ErrorText,
+                fix: "Connecting must be readable on a disconnected device too: it is false once disconnecting has finished.");
+        else if (!finished)
             ctx.Report("Connecting.AfterDisconnect", "Connecting", Outcome.Fail, "Connecting stayed true for 30 s after Disconnect().",
                 fix: "Set Connecting back to false when disconnecting has finished.");
 

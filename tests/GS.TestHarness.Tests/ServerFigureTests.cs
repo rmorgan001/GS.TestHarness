@@ -39,9 +39,12 @@ public sealed class ServerFigureTests : IDisposable
         "pollTargetMs": 100, "pollAchievedMs": 101.3 }
         """;
 
+    /// <summary>A number as JSON writes it, whatever the PC's regional format.</summary>
+    private static string N(double value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     private static string Pulses(double dispatchP99, double dispatchMax = 7.9, double accuracyP95 = 1.1) => $$"""
         { "ra": { "count": 412, "refused": 0, "lockWait": { "p50": 0.02, "p95": 0.1, "p99": 0.4, "max": 2.1 }, "wake": { "p50": 0.05, "p95": 0.2, "p99": 0.5, "max": 1.4 },
-                  "dispatch": { "p50": 0.6, "p95": 1.3, "p99": {{dispatchP99}}, "max": {{dispatchMax}} }, "accuracy": { "p95": {{accuracyP95}}, "max": 3.0 } },
+                  "dispatch": { "p50": 0.6, "p95": 1.3, "p99": {{N(dispatchP99)}}, "max": {{N(dispatchMax)}} }, "accuracy": { "p95": {{N(accuracyP95)}}, "max": 3.0 } },
           "dec": { "count": 398, "refused": 2, "dispatch": { "p50": 0.6, "p95": 1.3, "p99": 1.0, "max": 2.0 }, "accuracy": { "p95": 0.5, "max": 1.0 } } }
         """;
 
@@ -159,7 +162,7 @@ public sealed class ServerFigureTests : IDisposable
     private static FakeTelescope GsWithDec(double p50)
     {
         var fake = Gs();
-        fake.ServerActions["gs.pulsetimings"] = Pulses(2.2).Replace(DecP50, $"\"dec\": {{ \"count\": 398, \"refused\": 2, \"dispatch\": {{ \"p50\": {p50}, \"p95\": {p50 + 0.5}, \"p99\": {p50 + 1}, \"max\": {p50 + 1.5} }}");
+        fake.ServerActions["gs.pulsetimings"] = Pulses(2.2).Replace(DecP50, $"\"dec\": {{ \"count\": 398, \"refused\": 2, \"dispatch\": {{ \"p50\": {N(p50)}, \"p95\": {N(p50 + 0.5)}, \"p99\": {N(p50 + 1)}, \"max\": {N(p50 + 1.5)} }}");
         return fake;
     }
 

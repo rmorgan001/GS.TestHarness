@@ -154,7 +154,10 @@ public static partial class AreaDiagnostics
                 (t, v) => Values.Rates(t.AxisRates((TelescopeAxis)v)) is { } r ? $"{r.Count} rate{(r.Count == 1 ? "" : "s")}" : ReturnedNull)
         };
         // A pulse of no length: nothing moves even if a direction is accepted.
-        if (c.CanPulseGuide && !(await ctx.TryAsync(t => t.AtPark)).Value)
+        // Only while tracking and not slewing: otherwise the driver rightly refuses every direction, valid or not.
+        if (c.CanPulseGuide && !(await ctx.TryAsync(t => t.AtPark)).Value
+            && await ctx.TryAsync(t => t.Tracking) is { Ok: true, Value: true }
+            && await ctx.TryAsync(t => t.Slewing) is not { Ok: true, Value: true })
             probes.Add(Choices("PulseGuide", "direction", "0 to 3 (GuideDirection)", "`if (!Enum.IsDefined(direction)) throw new InvalidValueException(...)`",
                 [-1, 4, 9, 99], [0, 1, 2, 3], (t, v) => { t.PulseGuide((GuideDirection)v, 0); return ""; }));
 
@@ -264,7 +267,7 @@ public static partial class AreaDiagnostics
             {
                 ctx.Report($"Arguments.{member}", member, Outcome.Skipped,
                     RangeSettings.Contains(member) && !ctx.Options.AllowSettingsWrites ? $"{member} wasn't written: turn on Change settings to diagnose it."
-                    : member is "PulseGuide" ? "PulseGuide couldn't be called here (the mount is parked, or can't pulse guide)."
+                    : member is "PulseGuide" ? "PulseGuide couldn't be called here (the mount is parked, isn't tracking, is slewing, or can't pulse guide)."
                     : member is "DestinationSideOfPier" ? "DestinationSideOfPier wasn't called: the current position couldn't be read."
                     : RangeSettings.Contains(member) ? $"{member} wasn't written: its value couldn't be read to put back (or it can't be set)."
                     : $"{member}'s arguments have no diagnosis yet.",
@@ -415,6 +418,7 @@ public static partial class AreaDiagnostics
         var writes = new Dictionary<string, string>();
         var backAtSidereal = new Dictionary<string, string>();
         var refused = new Dictionary<string, string>();
+        var readFailed = new HashSet<(string Member, DriveRate Rate)>();
         (double Ra, double Dec)? baseline = null, withOffsets = null;
         try
         {
@@ -434,7 +438,9 @@ public static partial class AreaDiagnostics
                 foreach (var p in probes)
                 {
                     var read = await ctx.TryAsync(p.Get);
-                    reads[(p.Member, rate)] = read.Ok ? CheckContext.Show(read.Value) : read.ErrorText ?? "error";
+                    // A read that failed isn't a reading of the offset; and -0 is 0.
+                    reads[(p.Member, rate)] = read.Ok ? CheckContext.Show(read.Value == 0 ? 0 : read.Value) : read.ErrorText ?? "error";
+                    if (!read.Ok) readFailed.Add((p.Member, rate));
                 }
                 if (rate != measured) continue;
                 withOffsets = await MovementAsync(ctx);
@@ -468,7 +474,7 @@ public static partial class AreaDiagnostics
             var extra = p.Member == "RightAscensionRate" ? (o.Ra - b.Ra) / 1.0027379 : o.Dec - b.Dec;
             return extra / p.Value;
         }
-        var shared = probes.Select(p => (p.Member, Reads: others.Any(r => reads.TryGetValue((p.Member, r), out var v) && v != "0"), Applied: Applied(p))).ToList();
+        var shared = probes.Select(p => (p.Member, Reads: others.Any(r => reads.TryGetValue((p.Member, r), out var v) && v != "0" && !readFailed.Contains((p.Member, r))), Applied: Applied(p))).ToList();
 
         var tracking = Code(ctx, "TrackingRate");
         var trackingSetter = tracking is null ? null : SetterOf(tracking);
@@ -480,8 +486,10 @@ public static partial class AreaDiagnostics
                 ctx.Report($"RateOffsets.{member}", member, Outcome.Skipped, $"Can{(member == "RightAscensionRate" ? "SetRightAscensionRate" : "SetDeclinationRate")} is false: {member} can't be set.", expected: said);
                 continue;
             }
-            var wrongRates = others.Where(r => reads.TryGetValue((member, r), out var v) && v != "0").ToList();
+            var wrongRates = others.Where(r => reads.TryGetValue((member, r), out var v) && v != "0" && !readFailed.Contains((member, r))).ToList();
             var readsWrong = wrongRates.Count > 0;
+            // Nothing was verified unless the offset was set and read back at one other rate at least.
+            var verified = !refused.ContainsKey(member) && others.Any(r => reads.ContainsKey((member, r)) && !readFailed.Contains((member, r)));
             var applied = Applied(p);
             var appliedState = applied switch { null => "unknown", >= 0.5 => "yes", <= 0.2 => "no", _ => "partly" };
 
@@ -559,6 +567,13 @@ public static partial class AreaDiagnostics
             }
 
             var ok = !readsWrong && appliedState is "no" or "unknown" && write != "accepted";
+            if (ok && !verified)
+            {
+                ctx.Report($"RateOffsets.{member}", member, Outcome.Skipped,
+                    $"{member} couldn't be checked: the offset wasn't set at sidereal rate, or {member} couldn't be read at another rate.",
+                    expected: said, actual: actual.ToString().TrimEnd());
+                continue;
+            }
             ctx.Report($"RateOffsets.{member}", member, ok ? Outcome.Info : Outcome.Fail, $"{member}: {pattern}.",
                 expected: said + $"\n\nExpected: {member} reads 0 while TrackingRate isn't driveSidereal, and the mount doesn't move at the offset there.",
                 actual: actual.ToString().TrimEnd(), fix: ok ? null : fixText.Trim());
@@ -625,7 +640,8 @@ public static partial class AreaDiagnostics
         // Tracking off: each member of the family, at the current position (so one that wrongly slews barely moves).
         var offRows = new Dictionary<string, (bool Refused, string Text)>();
         var offSummary = new Dictionary<string, string>(); // what an accepted call did, for the finding's sentence
-        var wasTracking = (await ctx.TryAsync(t => t.Tracking)).Value;
+        var trackingBefore = await ctx.TryAsync(t => t.Tracking);
+        var wasTracking = trackingBefore.Value;
         if (notTracking && c.CanSetTracking)
         {
             try
@@ -661,7 +677,8 @@ public static partial class AreaDiagnostics
             {
                 using var restoring = ctx.Restoring();
                 await MotionChecks.StopAsync(ctx);
-                await ctx.TryAsync(t => t.Tracking = wasTracking);
+                // A failed first read says nothing about tracking: the checks above turned it off, so turn it back on.
+                await ctx.TryAsync(t => t.Tracking = !trackingBefore.Ok || wasTracking);
             }
         }
 
@@ -1493,14 +1510,17 @@ public static partial class AreaDiagnostics
         using var process = Process.Start(start);
         if (process is null) return "PowerShell didn't start";
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        // Read both streams while it runs: a child that fills a pipe would otherwise block until the time limit.
+        var outputTask = process.StandardOutput.ReadToEndAsync();
+        var errorTask = process.StandardError.ReadToEndAsync();
         try { await process.WaitForExitAsync(cts.Token); }
         catch (OperationCanceledException)
         {
             try { process.Kill(); } catch { /* gone */ }
             return "no answer in 60 s";
         }
-        var output = await process.StandardOutput.ReadToEndAsync();
-        var error = await process.StandardError.ReadToEndAsync();
+        var output = await outputTask;
+        var error = await errorTask;
         return output.Contains("created") ? null : (error.Trim().Split('\n').FirstOrDefault()?.Trim() is { Length: > 0 } e ? e : $"exit code {process.ExitCode}");
     }
 

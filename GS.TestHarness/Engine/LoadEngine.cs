@@ -218,8 +218,13 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                     while (true)
                     {
                         await Task.Delay(500, finished.Token);
-                        options.OnProgress(new LoadProgress(clock.Elapsed, length, clients.Sum(c => Volatile.Read(ref c.Actions)),
-                            clients.Sum(c => Volatile.Read(ref c.Errors)), clients.Sum(c => Volatile.Read(ref c.LateActions))));
+                        // Whoever is watching may have gone away: that must not cost the run its result.
+                        try
+                        {
+                            options.OnProgress(new LoadProgress(clock.Elapsed, length, clients.Sum(c => Volatile.Read(ref c.Actions)),
+                                clients.Sum(c => Volatile.Read(ref c.Errors)), clients.Sum(c => Volatile.Read(ref c.LateActions))));
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException) { }
                     }
                 }
                 catch (OperationCanceledException) { }
@@ -238,9 +243,11 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                     }
                 }
                 catch (OperationCanceledException) { }
-                catch (Exception ex) { result.Notes.Add($"Reading the server's figures stopped: {AscomError.Describe(ex)}."); }
+                catch (Exception ex) { lock (result.Notes) result.Notes.Add($"Reading the server's figures stopped: {AscomError.Describe(ex)}."); }
             });
             await Task.Run(() => { foreach (var t in threads) t.Join(); }, CancellationToken.None);
+            // The run's length is the clients' own: what is read and tidied up afterwards isn't part of it.
+            var ranSeconds = clock.Elapsed.TotalSeconds - 0.05;
             finished.Cancel();
             await faults;
             await prompts;
@@ -265,7 +272,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { result.Notes.Add($"Slot {slot.Slot}'s figures couldn't be read at the end: {AscomError.Describe(ex)}."); }
             }
-            result.Seconds = clock.Elapsed.TotalSeconds - 0.05;
+            result.Seconds = ranSeconds;
             result.Cancelled = token.IsCancellationRequested;
             Collect(result, clients);
             CollectCameras(result, cameras);
@@ -277,6 +284,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             {
                 result.CsvRows = await csv.CloseAsync();
                 result.CsvPath = options.CsvPath;
+                if (csv.Error is { } csvError) result.Notes.Add($"The CSV of every call is incomplete: it couldn't be written ({csvError.GetType().Name}: {csvError.Message}).");
             }
         }
         return result;
@@ -289,7 +297,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         if (events.Count == 0) return;
         if (options.Faults is null)
         {
-            result.Notes.Add($"{events.Count} emulator event(s) were skipped: the run has no mount emulator (--emulator).");
+            lock (result.Notes) result.Notes.Add($"{events.Count} emulator event(s) were skipped: the run has no mount emulator (--emulator).");
             return;
         }
         var clock = Stopwatch.StartNew();
@@ -301,11 +309,11 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                 if (wait > TimeSpan.Zero) await Task.Delay(wait, stop);
                 var kind = e.Do switch { "slowreply" => "slow", "badreply" => "corrupt", var other => other };
                 await options.Faults.FaultAsync(kind, e.Ms ?? 0);
-                result.Notes.Add($"Emulator: {e.Do}{(e.Ms is { } ms ? " " + ms + " ms" : "")} at {e.At}.");
+                lock (result.Notes) result.Notes.Add($"Emulator: {e.Do}{(e.Ms is { } ms ? " " + ms + " ms" : "")} at {e.At}.");
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { result.Notes.Add($"An emulator event failed: {AscomError.Describe(ex)}."); }
+        catch (Exception ex) { lock (result.Notes) result.Notes.Add($"An emulator event failed: {AscomError.Describe(ex)}."); }
         _ = run;
     }
 
@@ -322,12 +330,12 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             catch (OperationCanceledException) { return; }
             var shown = clock.Elapsed.TotalSeconds;
             var done = false;
-            if (options.Prompter is null) result.Notes.Add($"A prompt at {e.At} (\"{e.Text}\") wasn't shown: there was no one to ask.");
+            if (options.Prompter is null) lock (result.Notes) result.Notes.Add($"A prompt at {e.At} (\"{e.Text}\") wasn't shown: there was no one to ask.");
             else
             {
                 try { done = await options.Prompter.AskAsync(e.Text!, options.PromptWait, stop); }
                 catch (OperationCanceledException) { }
-                catch (Exception ex) { result.Notes.Add($"A prompt at {e.At} failed: {AscomError.Describe(ex)}."); }
+                catch (Exception ex) { lock (result.Notes) result.Notes.Add($"A prompt at {e.At} failed: {AscomError.Describe(ex)}."); }
             }
             var doneAt = done ? clock.Elapsed.TotalSeconds : (double?)null;
             lock (result.Prompts) result.Prompts.Add(new LoadPromptRecord(e.Text!, e.Expect, shown, doneAt));
@@ -398,6 +406,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                 // Ready some time after its length: how much longer is the camera's (and the link's) doing.
                 var giveUp = began + Ticks(TimeSpan.FromSeconds(seconds) + options.CallTimeout + TimeSpan.FromSeconds(30));
                 var ready = false;
+                var readError = false;
                 try
                 {
                     while (!token.IsCancellationRequested && Stopwatch.GetTimestamp() < giveUp)
@@ -407,12 +416,12 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
                         if (Stopwatch.GetTimestamp() >= end) break;      // the run is over: an exposure still going is aborted
                     }
                 }
-                catch (Exception ex) { CameraError(c, "Camera.ImageReady", ex); }
+                catch (Exception ex) { CameraError(c, "Camera.ImageReady", ex); readError = true; }
                 if (!ready)
                 {
                     // The run ended in mid exposure, or the image never came.
                     camera.Abort();
-                    if (!token.IsCancellationRequested && Stopwatch.GetTimestamp() < end) CameraError(c, "Camera.ImageReady", new TimeoutException($"no image {seconds:0.#} s exposure + {options.CallTimeout.TotalSeconds:0}s after it started"));
+                    if (!readError && !token.IsCancellationRequested && Stopwatch.GetTimestamp() < end) CameraError(c, "Camera.ImageReady", new TimeoutException($"no image {seconds:0.#} s exposure + {options.CallTimeout.TotalSeconds:0}s after it started"));
                     break;
                 }
                 var overrun = StatsOf(c, "Camera.ExposureOverrun");
@@ -739,7 +748,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         var previousEnd = c.PreviousEnd;
         var timed = c.Session.TimeAsync(call, options.CallTimeout).GetAwaiter().GetResult();
         c.PreviousEnd = Stopwatch.GetTimestamp();
-        c.Track(timed.Succeeded, Ms(begin - c.StartTicks) / 1000);
+        c.Track(timed.Succeeded || IsRefusal(member, timed), Ms(begin - c.StartTicks) / 1000); // a refused pulse is an answer, not an outage
         if (!record)
         {
             if (!timed.Succeeded) NoteError(c, member, timed);
@@ -830,7 +839,10 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         // Anywhere the mount's limits allow: within three hours of the meridian, and a declination well inside the sky.
         var sidereal = c.Session.TimeAsync(t => t.SiderealTime, options.CallTimeout).GetAwaiter().GetResult();
         var latitude = c.Session.TimeAsync(t => t.SiteLatitude, options.CallTimeout).GetAwaiter().GetResult();
-        if (!sidereal.Succeeded || !latitude.Succeeded) { NoteError(c, "SiderealTime", sidereal.Succeeded ? latitude : sidereal); return; }
+        // The client was busy with these reads: time the server took over them isn't the harness beginning late.
+        c.PreviousEnd = Stopwatch.GetTimestamp();
+        if (!sidereal.Succeeded) { NoteError(c, "SiderealTime", sidereal); return; }
+        if (!latitude.Succeeded) { NoteError(c, "SiteLatitude", latitude); return; }
         var ra = ((sidereal.Value + (random.NextDouble() * 6 - 3)) % 24 + 24) % 24;
         var dec = Math.Clamp(latitude.Value + (random.NextDouble() * 60 - 30), -80, 80);
         var sent = Stopwatch.GetTimestamp();
@@ -870,6 +882,7 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
             case "sync":
                 {
                     var position = c.Session.TimeAsync(t => (t.RightAscension, t.Declination), options.CallTimeout).GetAwaiter().GetResult();
+                    c.PreviousEnd = Stopwatch.GetTimestamp(); // the read was the server's time, not the harness beginning late
                     if (!position.Succeeded) { NoteError(c, "RightAscension", position); break; }
                     Call(c, "SyncToCoordinates", t => { t.SyncToCoordinates(position.Value.RightAscension, position.Value.Declination); return 0; }, due, csv, token);
                     break;
@@ -914,14 +927,30 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
         private readonly Task _writer;
         private long _count;
 
+        /// <summary>What stopped the file being written, if anything did. The run's measurements don't depend on it.</summary>
+        public Exception? Error { get; private set; }
+
         public CsvSink(string path)
         {
             if (Path.GetDirectoryName(Path.GetFullPath(path)) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
+            // Opened here, so a folder that can't be written is found before the run and not after it.
+            var file = new StreamWriter(path, false, new UTF8Encoding(true), 1 << 16);
             _writer = Task.Run(async () =>
             {
-                await using var file = new StreamWriter(path, false, new UTF8Encoding(true), 1 << 16);
-                await file.WriteLineAsync("due_ms,client,instance,member,start_ms,delay_ms,harness_late_ms,service_ms,queue_wait_ms,error");
-                await foreach (var row in _rows.Reader.ReadAllAsync()) await file.WriteLineAsync(row);
+                try
+                {
+                    await using (file)
+                    {
+                        await file.WriteLineAsync("due_ms,client,instance,member,start_ms,delay_ms,harness_late_ms,service_ms,queue_wait_ms,error");
+                        await foreach (var row in _rows.Reader.ReadAllAsync()) await file.WriteLineAsync(row);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Error = ex;
+                    // Keep taking rows so they don't pile up for the rest of the run.
+                    await foreach (var _ in _rows.Reader.ReadAllAsync()) { }
+                }
             });
         }
 
@@ -935,8 +964,9 @@ public sealed class LoadEngine(LoadScenario scenario, LoadRunOptions options,
 
         public async Task<long> CloseAsync()
         {
-            _rows.Writer.Complete();
-            await _writer;
+            _rows.Writer.TryComplete();
+            try { await _writer; }
+            catch (Exception ex) { Error ??= ex; }
             return Interlocked.Read(ref _count);
         }
     }

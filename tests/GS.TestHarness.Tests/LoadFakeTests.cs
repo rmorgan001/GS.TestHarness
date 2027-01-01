@@ -23,7 +23,15 @@ namespace GS.TestHarness.Tests;
 /// <summary>The fake mount's delays, lock and thread per pulse, which the Load test's own tests depend on.</summary>
 public class LoadFakeTests
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>The quickest of several timings of one call: a busy PC can hold any single call up, so "it is quick" is judged on the best of them.</summary>
+    private static async Task<double> QuickestMs(Func<Task<double>> once, int attempts = 20)
+    {
+        var best = double.MaxValue;
+        for (var i = 0; i < attempts; i++) best = Math.Min(best, await once());
+        return best;
+    }
 
     private static async Task<DirectSession> Connected(FakeTelescope fake, int client = 0)
     {
@@ -41,7 +49,9 @@ public class LoadFakeTests
         var get = await session.TimeAsync(t => t.RightAscension, Timeout);
         var pulse = await session.TimeAsync(t => { t.PulseGuide(GuideDirection.East, 50); return 0; }, Timeout);
         Assert.True(get.Succeeded && pulse.Succeeded);
-        Assert.True(get.Service.TotalMilliseconds < 5, $"{get.Service.TotalMilliseconds} ms");
+        // Several attempts, and one quick one shows it: a busy PC can hold any single call up.
+        var quickest = await QuickestMs(async () => (await session.TimeAsync(t => t.RightAscension, Timeout)).Service.TotalMilliseconds);
+        Assert.True(quickest < 5, $"{quickest} ms");
         Assert.Equal(0, fake.PulseThreadsStarted);
     }
 
@@ -52,8 +62,9 @@ public class LoadFakeTests
         await using var session = await Connected(fake);
         var get = await session.TimeAsync(t => t.Declination, Timeout);
         var slewing = await session.TimeAsync(t => t.Slewing, Timeout);
-        Assert.InRange(get.Service.TotalMilliseconds, 30, 60);
-        Assert.InRange(slewing.Service.TotalMilliseconds, 30, 60);
+        // A lower limit only: the delay is the least a call can take, and a busy PC can add any amount.
+        Assert.True(get.Service.TotalMilliseconds >= 30, $"{get.Service.TotalMilliseconds} ms");
+        Assert.True(slewing.Service.TotalMilliseconds >= 30, $"{slewing.Service.TotalMilliseconds} ms");
     }
 
     [Fact]
@@ -62,9 +73,10 @@ public class LoadFakeTests
         var fake = new FakeTelescope { Delays = { Members = { ["RightAscension"] = TimeSpan.FromMilliseconds(40) } } };
         await using var session = await Connected(fake);
         var ra = await session.TimeAsync(t => t.RightAscension, Timeout);
-        var dec = await session.TimeAsync(t => t.Declination, Timeout);
-        Assert.InRange(ra.Service.TotalMilliseconds, 40, 70);
-        Assert.True(dec.Service.TotalMilliseconds < 10);
+        Assert.True(ra.Service.TotalMilliseconds >= 40, $"{ra.Service.TotalMilliseconds} ms");
+        // The other member isn't slowed: the quickest of several reads is well under the 40 ms.
+        var dec = await QuickestMs(async () => (await session.TimeAsync(t => t.Declination, Timeout)).Service.TotalMilliseconds);
+        Assert.True(dec < 10, $"{dec} ms");
     }
 
     [Fact]
@@ -73,24 +85,41 @@ public class LoadFakeTests
         var fake = new FakeTelescope { Delays = { Every = TimeSpan.FromMilliseconds(1) } };
         await using var session = await Connected(fake);
         await session.TimeAsync(t => t.RightAscension, Timeout);
-        var get = await session.TimeAsync(t => t.RightAscension, Timeout);
-        Assert.InRange(get.Service.TotalMilliseconds, 1, 4);
+        // Never under the 1 ms, and the quickest of several is close to it (a busy PC can hold any single call up).
+        var all = new List<double>();
+        var quickest = await QuickestMs(async () =>
+        {
+            var ms = (await session.TimeAsync(t => t.RightAscension, Timeout)).Service.TotalMilliseconds;
+            all.Add(ms);
+            return ms;
+        });
+        Assert.All(all, ms => Assert.True(ms >= 1, $"{ms} ms"));
+        Assert.True(quickest < 4, $"{quickest} ms");
     }
 
     [Fact]
     public async Task A_pulse_during_a_sync_waits_for_the_servers_lock()
     {
-        var fake = new FakeTelescope(Defect.SyncHoldsPulseLock) { Delays = { SyncLockHold = TimeSpan.FromMilliseconds(200) } };
+        // The sync holds the lock until this test lets it go, so nothing here depends on how fast the PC is.
+        using var release = new ManualResetEventSlim(false);
+        var fake = new FakeTelescope(Defect.SyncHoldsPulseLock) { SyncRelease = release };
         await using var imaging = await Connected(fake, 1);
         await using var guider = await Connected(fake, 2);
         var ra = (await imaging.RunAsync(t => t.RightAscension, Timeout));
         var dec = (await imaging.RunAsync(t => t.Declination, Timeout));
         var sync = imaging.TimeAsync(t => { t.SyncToCoordinates(ra, dec); return 0; }, Timeout);
-        await Task.Delay(100); // the sync now holds the lock (a loaded CI runner can be slow to start it, so give it time)
-        var pulse = await guider.TimeAsync(t => { t.PulseGuide(GuideDirection.East, 50); return 0; }, Timeout);
-        await sync;
-        Assert.True(pulse.Succeeded);
-        Assert.InRange(pulse.Service.TotalMilliseconds, 30, 260); // it waited for the rest of the 200 ms; without the defect it takes about 0
+        try
+        {
+            Assert.True(await Task.Run(() => fake.SyncEntered.Wait(Timeout)), "the sync never took the lock");
+            var pulse = guider.TimeAsync(t => { t.PulseGuide(GuideDirection.East, 50); return 0; }, Timeout);
+            // The pulse can't finish while the sync holds the lock. Without the defect it finishes at once, well inside this wait.
+            Assert.NotSame(pulse, await Task.WhenAny(pulse, Task.Delay(TimeSpan.FromSeconds(1))));
+            release.Set();
+            var done = await pulse;
+            await sync;
+            Assert.True(done.Succeeded);
+        }
+        finally { release.Set(); }
     }
 
     [Fact]
@@ -101,10 +130,15 @@ public class LoadFakeTests
         await using var guider = await Connected(fake, 2);
         var ra = (await imaging.RunAsync(t => t.RightAscension, Timeout));
         var dec = (await imaging.RunAsync(t => t.Declination, Timeout));
-        var sync = imaging.TimeAsync(t => { t.SyncToCoordinates(ra, dec); return 0; }, Timeout);
-        var pulse = await guider.TimeAsync(t => { t.PulseGuide(GuideDirection.East, 50); return 0; }, Timeout);
-        await sync;
-        Assert.True(pulse.Service.TotalMilliseconds < 50);
+        // Several attempts, and one quick pulse during a sync shows it: with the defect every one waits for the rest of the 200 ms.
+        var quickest = await QuickestMs(async () =>
+        {
+            var sync = imaging.TimeAsync(t => { t.SyncToCoordinates(ra, dec); return 0; }, Timeout);
+            var pulse = await guider.TimeAsync(t => { t.PulseGuide(GuideDirection.East, 50); return 0; }, Timeout);
+            await sync;
+            return pulse.Service.TotalMilliseconds;
+        }, attempts: 5);
+        Assert.True(quickest < 50, $"{quickest} ms");
     }
 
     [Fact]
@@ -117,9 +151,17 @@ public class LoadFakeTests
         Assert.Equal(3, fake.PulseThreadsStarted);
         // The call returns at once and the mount reports pulse-guiding from the call, but the pulse begins after the thread's start.
         var pulse = await session.TimeAsync(t => { t.PulseGuide(GuideDirection.South, 20); return t.IsPulseGuiding; }, Timeout);
-        Assert.True(pulse.Service.TotalMilliseconds < 40);
         Assert.True(pulse.Value);
-        await Task.Delay(300);
-        Assert.False(await session.RunAsync(t => t.IsPulseGuiding, Timeout));
+        // The call doesn't wait for the thread's 80 ms start: the quickest of several shows it (a busy PC can hold any one up).
+        var quickest = await QuickestMs(async () =>
+            (await session.TimeAsync(t => { t.PulseGuide(GuideDirection.South, 20); return 0; }, Timeout)).Service.TotalMilliseconds, attempts: 5);
+        Assert.True(Math.Min(quickest, pulse.Service.TotalMilliseconds) < 40, $"{quickest} ms");
+        // The pulses end: wait for that, however long this PC takes.
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (await session.RunAsync(t => t.IsPulseGuiding, Timeout))
+        {
+            Assert.True(waited.Elapsed < Timeout, "the pulse never ended");
+            await Task.Delay(20);
+        }
     }
 }

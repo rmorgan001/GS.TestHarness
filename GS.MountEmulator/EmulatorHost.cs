@@ -121,6 +121,8 @@ public sealed class EmulatorHost : IAsyncDisposable
 
     public string ReportJson()
     {
+        // Copied under the model's own lock: the link goes on counting commands while the report is made.
+        var counts = Model.CountsSnapshot();
         lock (_gate)
         {
             var report = new
@@ -129,8 +131,8 @@ public sealed class EmulatorHost : IAsyncDisposable
                 startTicks = Model.StartTicks,
                 firmware = $"{Model.Spec.FirmwareMajor}.{Model.Spec.FirmwareMinor:D2}",
                 link = _link.Describe,
-                commands = Model.Counts.Values.Sum(),
-                byCommand = Model.Counts.ToDictionary(c => c.Key.ToString(), c => c.Value),
+                commands = counts.Values.Sum(),
+                byCommand = counts.ToDictionary(c => c.Key.ToString(), c => c.Value),
                 faults = _faults,
                 pulses = Model.Pulses.Pulses.Select(p => new { axis = p.Axis, startTicks = p.StartTicks, endTicks = p.EndTicks, lengthMs = p.LengthMs, rate = p.Rate })
             };
@@ -158,15 +160,24 @@ public sealed class EmulatorHost : IAsyncDisposable
                     while (await reader.ReadLineAsync(token) is { } line)
                     {
                         var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                        var answer = parts switch
+                        string answer;
+                        // Every line gets an answer: a failure here must not end the listener and leave the harness waiting.
+                        try
                         {
-                            ["ping"] => "ok",
-                            ["fault", var kind] => Fault(kind, 0),
-                            ["fault", var kind, var ms] when int.TryParse(ms, out var n) => Fault(kind, n),
-                            ["report"] => ReportJson(),
-                            ["quit"] => "ok",
-                            _ => "error unknown command"
-                        };
+                            answer = parts switch
+                            {
+                                ["ping"] => "ok",
+                                ["fault", var kind] => Fault(kind, 0),
+                                ["fault", var kind, var ms] when int.TryParse(ms, out var n) => Fault(kind, n),
+                                ["report"] => ReportJson(),
+                                ["quit"] => "ok",
+                                _ => "error unknown command"
+                            };
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            answer = "error " + ex.Message.ReplaceLineEndings(" ");
+                        }
                         await writer.WriteLineAsync(answer);
                         if (parts is ["quit"]) { _quit.TrySetResult(); return; }
                     }

@@ -276,8 +276,13 @@ public static partial class AreaDiagnostics
             timeout.CancelAfter(TimeSpan.FromSeconds(2));
             while (true)
             {
-                var result = await udp.ReceiveAsync(timeout.Token);
-                replies.Add(Encoding.UTF8.GetString(result.Buffer));
+                try
+                {
+                    var result = await udp.ReceiveAsync(timeout.Token);
+                    replies.Add(Encoding.UTF8.GetString(result.Buffer));
+                }
+                // One host answering "port unreachable" mustn't end the wait for the others' replies.
+                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset) { }
             }
         }
         catch (OperationCanceledException) when (!ctx.Token.IsCancellationRequested) { }

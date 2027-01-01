@@ -244,16 +244,17 @@ public static class ServerProcessFinder
 
     public static Process? ByPath(string path)
     {
+        Process? found = null;
         foreach (var p in Process.GetProcesses())
         {
             try
             {
-                if (string.Equals(p.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase)) return p;
+                if (found is null && string.Equals(p.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase)) { found = p; continue; }
             }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { /* not ours to look at */ }
             p.Dispose();
         }
-        return null;
+        return found;
     }
 
     /// <summary>The process listening on a TCP port (IPv4 or IPv6).</summary>

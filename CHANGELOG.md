@@ -6,6 +6,36 @@ What changed in each release of GS Test Harness. Downloads are on the [Releases 
 
 ## [Unreleased]
 
+## [1.5.05] - 2027-01-01
+
+Fixes from a review of the whole codebase.
+
+### Fixed
+- **Sending the mount home can be stopped.** Stop during a Go home now ends the wait and sends AbortSlew; a FindHome that times out is aborted too. Before, Stop did nothing until the move finished.
+- **Closing the harness during a run stops the run** and gives it up to 10 seconds to finish, before the connections are released.
+- **A sync the driver should have refused is undone.** When `SyncToCoordinates` or `SyncToAltAz` wrongly accepts an invalid value, the harness syncs back to where the mount was, so later checks and the mount itself aren't left with a wrong pointing model.
+- **Tracking and park state are put back only when they were read.** A `Tracking` or `AtPark` read that failed at the start of a group is no longer taken as "off" and written back at the end.
+- **`--run Load --follow <id> --dry-run` is refused** (exit code 2). Before, `--dry-run` was ignored and a real run started.
+- **Wrong verdicts in the checks:**
+  - Alpaca discovery matched the port as text, so port 80 matched a server on 8080.
+  - A COM driver registered as `mscoree.dll`, or by a relative path, was reported as "a program that isn't there".
+  - An error reading a rate offset was reported as "still reads the offset", and a check that measured nothing was reported as passing.
+  - The PulseGuide argument check ran with tracking off and blamed the driver for refusing.
+  - A mount that couldn't be unparked, or was left parked by the AbortSlew-during-Park check, gave a false FindHome failure.
+  - Moving both axes could pick a rate between two `AxisRates` ranges.
+  - A tier 3 result explained by reading resolution was reported as "not reproduced".
+  - Connection diagnoses misreported clients that disagree, a sequence that stopped part-way, and a setup page that couldn't be requested.
+  - A request with no HTTP answer is reported as that, not as "HTTP 0"; a `Connecting` that can't be read is reported at once, not after 30 seconds.
+- **Load test:** time the server spent on the reads before a slew or sync is no longer counted as the harness being late; the run's length no longer includes the closing reads; a calls CSV that can't be written fails before the run, not after it; a refused PulseGuide no longer opens an outage; a scenario shorter than a minute no longer repeats for zero minutes at tier 3; stopping while a load generator starts is reported as stopped.
+- **Mount emulator:** a command with data that isn't hex is answered `!3` and no longer ends the link; `report` can no longer fail while the server is polling; bad arguments print `failed:` and exit.
+- **Command line:** a `--port`, `--device` or timeout that isn't a number is an error (exit code 2), not silently the default; a `--md` file that can't be written no longer crashes after the run.
+- **Pages:** progress bars were empty on a PC whose regional format uses a decimal comma; a page left while its reports were loading stayed subscribed; a dialog left open when the browser tab closed kept its connection to the mount; a damaged report no longer breaks the print page.
+- **Files:** a weights file with no weights, a report with missing parts, or a server list with an empty entry no longer stops the harness starting or listing; replacing the downloaded source keeps the old copy if the new one can't be put in place; source folders such as `Latest` are no longer taken for test folders.
+
+### Changed
+- **A release is built and tested before it is published.** The release workflow runs the same tests as the Build workflow on the tagged commit, and stops if any fail or none ran.
+- **Tests no longer depend on how fast the PC is** in the places the review found: tight upper limits on real time and fixed sleeps before a check are replaced by lower limits, signals from the fakes, and polling with a 30 second limit.
+
 ## [1.5.04] - 2026-12-20
 
 ### Changed

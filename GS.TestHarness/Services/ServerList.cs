@@ -166,7 +166,12 @@ public sealed class ServerList
             _items = list;
             Save(list);
         }
-        Changed?.Invoke();
+        if (Changed is not { } changed) return;
+        foreach (var listener in changed.GetInvocationList().Cast<Action>())
+        {
+            try { listener(); }
+            catch (Exception ex) { _log.LogDebug(ex, "A listener of the server list's changes failed."); }
+        }
     }
 
     private List<ServerEntry>? Load()
@@ -174,7 +179,7 @@ public sealed class ServerList
         try
         {
             if (File.Exists(_path) && JsonSerializer.Deserialize<List<ServerEntry>>(File.ReadAllText(_path), ReportStore.Json) is { } list)
-                return [.. list.Select(Unprotect)];
+                return [.. list.Where(e => e?.Target is not null).Select(Unprotect)];
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
