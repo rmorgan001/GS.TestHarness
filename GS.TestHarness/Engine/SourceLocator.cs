@@ -128,19 +128,37 @@ public sealed class SourceLocator
     private static readonly Regex DriverClass = new(@"\bclass\s+\w+[^{;]*:[^{;]*\bITelescopeV[234]\b");
 
     /// <summary>The source files left out of the search: build output, packages, tests.</summary>
-    private static readonly Regex Skipped = new(@"[\\/](obj|bin|packages|\.git|\.vs)[\\/]|Tests?[\\/]", RegexOptions.IgnoreCase);
+    private static readonly Regex Skipped = new(@"[\\/](obj|bin|packages|\.git|\.vs)[\\/]", RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// A test folder: "Tests" or "test" alone (any case), or a name ending in the word ("GS.Server.Tests", "UnitTests",
+    /// "My_Test"). The capital T (or a dot, dash or underscore before it) is what tells "UnitTests" from "Latest" or "Contest".
+    /// </summary>
+    private static readonly Regex TestFolder = new(@"[\\/](?i:tests?)[\\/]|[\\/][^\\/]*(?:[a-z0-9]Tests?|[._-](?i:tests?))[\\/]");
 
     /// <summary>
     /// Whether a file is build output, a package or a test: judged by its path within the folder, so a folder that sits under
     /// a "Tests" or "bin" folder of its own isn't taken for one.
     /// </summary>
-    private static bool IsSkipped(string root, string file) => Skipped.IsMatch(Path.DirectorySeparatorChar + Path.GetRelativePath(root, file));
+    private static bool IsSkipped(string root, string file)
+    {
+        var path = Path.DirectorySeparatorChar + Path.GetRelativePath(root, file);
+        return Skipped.IsMatch(path) || TestFolder.IsMatch(path);
+    }
+
+    /// <summary>Every C# file under a folder; a subfolder that can't be opened is passed over, not the end of the search.</summary>
+    private static IEnumerable<string> SourceFiles(string folder)
+        => Directory.EnumerateFiles(folder, "*.cs", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 });
 
     /// <summary>
     /// A file for another kind of ASCOM device (in a repository of several simulators, say): its path names one and
     /// not the telescope. The code review sticks to the telescope's code and the code every device shares.
     /// </summary>
-    private static readonly Regex OtherDevice = new(@"camera|covercalibrator|dome|filterwheel|focuser|observingconditions|rotator|safetymonitor|switch|video", RegexOptions.IgnoreCase);
+    /// The device's name has to start a word: after something that isn't a letter (any case), or as a capitalised word
+    /// within a name ("AlpacaCameraController"), so "RandomExtensions.cs" isn't taken for a dome's.
+    private static readonly Regex OtherDevice = new(
+        @"(?<![A-Za-z])(?i:camera|covercalibrator|dome|filterwheel|focuser|observingconditions|rotator|safetymonitor|switch|video)"
+        + @"|(?<=[a-z])(?:Camera|CoverCalibrator|Dome|FilterWheel|Focuser|ObservingConditions|Rotator|SafetyMonitor|Switch|Video)");
 
     private static readonly Regex TelescopeDevice = new(@"telescope", RegexOptions.IgnoreCase);
 
@@ -156,7 +174,7 @@ public sealed class SourceLocator
     {
         try
         {
-            return [.. Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)
+            return [.. SourceFiles(folder)
                 .Where(f => !IsSkipped(folder, f) && !IsOtherDevice(Path.GetRelativePath(folder, f)))
                 .Where(f => File.ReadLines(f).Any(DriverClass.IsMatch))
                 .Take(4)];
@@ -323,7 +341,7 @@ public sealed class SourceLocator
         {
             try
             {
-                return [.. Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
+                return [.. SourceFiles(root)
                     .Where(f => !IsSkipped(root, f) && !IsOtherDevice(Path.GetRelativePath(root, f)))
                     .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)];
             }

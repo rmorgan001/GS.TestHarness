@@ -207,7 +207,8 @@ public sealed partial class ConformUChecks : ICheckGroup
                 ctx.Report($"{id}.Explained", area.Member, Outcome.Warning,
                     $"Explained: {causes}{also}", expected: conformU, actual: actual, fix: fix, sourceMember: area.Member);
                 break;
-            case Outcome.Info when worst.Message.StartsWith("The rate is right", StringComparison.Ordinal):
+            // Contains, not StartsWith: tier 3's summary puts "Final analysis of …: " before the diagnosis's own message.
+            case Outcome.Info when worst.Message.Contains("The rate is right", StringComparison.Ordinal):
                 // The diagnosis explained ConformU's result as the readings' resolution, which isn't a fault in the driver.
                 ctx.Report($"{id}.Explained", area.Member, Outcome.Info,
                     $"Explained, not a fault: {causes}{also}", expected: conformU, actual: actual);

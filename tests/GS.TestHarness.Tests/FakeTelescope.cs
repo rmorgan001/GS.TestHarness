@@ -268,6 +268,12 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4, IClie
     /// <summary>The server's lock that a sync holds and a pulse needs (<see cref="Defect.SyncHoldsPulseLock"/>).</summary>
     private readonly object _serverLock = new();
 
+    /// <summary>Set when a sync has taken the server's lock (<see cref="Defect.SyncHoldsPulseLock"/>), so a test knows the moment without timing it.</summary>
+    public ManualResetEventSlim SyncEntered { get; } = new(false);
+
+    /// <summary>When set, a sync with <see cref="Defect.SyncHoldsPulseLock"/> holds the lock until the test sets this, not for <see cref="FakeDelays.SyncLockHold"/>.</summary>
+    public ManualResetEventSlim? SyncRelease { get; set; }
+
     private void NeedSyncSlews(string member)
     {
         if (!SyncSlews) throw new MethodNotImplementedException(member);
@@ -285,7 +291,7 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4, IClie
         if (Delays.Members.TryGetValue(member, out var delay)) FakeDelays.Wait(delay);
     }
 
-    private bool _dead;
+    private volatile bool _dead;
 
     /// <summary>The link to the mount is out: every call fails like a lost server until it is put back (for the Load test's guided runs).</summary>
     public bool LinkOut { get => _dead; set => _dead = value; }
@@ -909,7 +915,12 @@ public sealed class FakeTelescope(params Defect[] defects) : ITelescopeV4, IClie
         if (!_tracking) throw new ASCOM.InvalidOperationException("not tracking");
         lock (_serverLock)
         {
-            if (Has(Defect.SyncHoldsPulseLock)) FakeDelays.Wait(Delays.SyncLockHold);
+            if (Has(Defect.SyncHoldsPulseLock))
+            {
+                SyncEntered.Set();
+                if (SyncRelease is { } release) release.Wait(TimeSpan.FromSeconds(60));
+                else FakeDelays.Wait(Delays.SyncLockHold);
+            }
             if (!Has(Defect.SyncIgnored)) SetPos(rightAscension, declination);
             if (!Has(Defect.SyncDoesntSetTargets)) (_targetRa, _targetDec) = (rightAscension, declination);
         }

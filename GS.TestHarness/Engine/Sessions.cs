@@ -91,7 +91,7 @@ public static class TelescopeSessionExtensions
             if (!connecting) return;
             await Task.Delay(50);
         }
-        throw new TimeoutException($"Connecting stayed true for {timeout.TotalSeconds:0.#} s.");
+        throw new TimeoutException(FormattableString.Invariant($"Connecting stayed true for {timeout.TotalSeconds:0.#} s."));
     }
 }
 
@@ -132,7 +132,7 @@ internal static class DeviceCall
 
 /// <summary>Raised when a call doesn't answer in time (the harness stopped waiting).</summary>
 public sealed class CallTimeoutException(TimeSpan timeout)
-    : TimeoutException($"no answer within {timeout.TotalSeconds:0.#} s");
+    : TimeoutException(FormattableString.Invariant($"no answer within {timeout.TotalSeconds:0.#} s"));
 
 /// <summary>A telescope on an Alpaca server, through the ASCOM Alpaca client.</summary>
 public sealed class AlpacaSession : ITimedTelescopeSession
@@ -211,7 +211,8 @@ public sealed class ComSession : ITimedTelescopeSession
         }
         catch
         {
-            await session.DisposeAsync();
+            // Why the driver couldn't be created is the error to report, not a failure to let go of it.
+            try { await session.DisposeAsync(); } catch (Exception) { }
             throw;
         }
     }
@@ -246,6 +247,11 @@ public sealed class ComSession : ITimedTelescopeSession
                 _telescope = null;
                 return true;
             }).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        catch (TimeoutException)
+        {
+            // A call is still in progress on the driver's thread. The release stays queued and runs when that call returns
+            // (the thread works through its queue before it ends), so there is nothing more to wait for here.
         }
         finally
         {

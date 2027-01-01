@@ -90,8 +90,14 @@ public sealed record PcInfo
         var info = new ProcessStartInfo("powercfg", "/getactivescheme") { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
         using var p = Process.Start(info);
         if (p is null) return null;
-        var text = p.StandardOutput.ReadToEnd();
-        if (!p.WaitForExit(5000)) return null;
+        var reading = p.StandardOutput.ReadToEndAsync();
+        if (!p.WaitForExit(5000) || !reading.Wait(5000))
+        {
+            try { p.Kill(); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { /* already gone */ }
+            return null;
+        }
+        var text = reading.Result;
         var open = text.IndexOf('(');
         var close = text.IndexOf(')', open + 1);
         return open >= 0 && close > open ? text[(open + 1)..close].Trim() : null;

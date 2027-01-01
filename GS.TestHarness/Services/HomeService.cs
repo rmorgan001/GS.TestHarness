@@ -72,7 +72,8 @@ public sealed class HomeSession(ILogger log, TestTarget target, RunOptions optio
     /// Sends the mount home: unparks it if parked, calls FindHome and waits (up to the slew timeout) for it to arrive.
     /// Returns the status afterwards; <see cref="HomeStatus.Problem"/> says what went wrong if it didn't get there.
     /// </summary>
-    public async Task<HomeStatus> GoHomeAsync()
+    /// <param name="token">Stops the wait (the run's Stop); the motion under way is then aborted.</param>
+    public async Task<HomeStatus> GoHomeAsync(CancellationToken token = default)
     {
         await _gate.WaitAsync();
         try
@@ -90,13 +91,23 @@ public sealed class HomeSession(ILogger log, TestTarget target, RunOptions optio
                 if (status.AtPark)
                 {
                     await _session!.RunAsync(t => t.Unpark(), slew);
-                    if (!await WaitAsync(t => !t.AtPark, slew)) problem = $"The mount didn't unpark within {slew.TotalSeconds:0} s.";
+                    if (!await WaitAsync(t => !t.AtPark, slew, token)) problem = $"The mount didn't unpark within {slew.TotalSeconds:0} s.";
                 }
                 if (problem is null)
                 {
                     await _session!.RunAsync(t => t.FindHome(), slew);
-                    if (!await WaitAsync(t => t.AtHome && !t.Slewing, slew)) problem = $"The mount didn't reach the home position within {slew.TotalSeconds:0} s.";
+                    if (!await WaitAsync(t => t.AtHome && !t.Slewing, slew, token))
+                    {
+                        problem = $"The mount didn't reach the home position within {slew.TotalSeconds:0} s.";
+                        // It may still be moving: don't leave it going unwatched.
+                        await AbortQuietlyAsync();
+                    }
                 }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                problem = "Go home was stopped.";
+                await AbortQuietlyAsync();
             }
             catch (Exception ex)
             {
@@ -128,15 +139,29 @@ public sealed class HomeSession(ILogger log, TestTarget target, RunOptions optio
     }
 
     /// <summary>Waits until <paramref name="done"/> holds; false if it still doesn't after <paramref name="limit"/>.</summary>
-    private async Task<bool> WaitAsync(Func<ITelescopeV4, bool> done, TimeSpan limit)
+    private async Task<bool> WaitAsync(Func<ITelescopeV4, bool> done, TimeSpan limit, CancellationToken token = default)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         while (watch.Elapsed < limit)
         {
+            token.ThrowIfCancellationRequested();
             if (await _session!.RunAsync(done, TimeSpan.FromSeconds(15))) return true;
-            await Task.Delay(500);
+            await Task.Delay(500, token);
         }
         return false;
+    }
+
+    /// <summary>Stops a Go home that was stopped or didn't arrive; a failure here is only logged.</summary>
+    private async Task AbortQuietlyAsync()
+    {
+        try
+        {
+            if (_session is { } session) await session.RunAsync(t => t.AbortSlew(), _timeout);
+        }
+        catch (Exception ex)
+        {
+            log.LogInformation("Go home for {Target}: AbortSlew failed: {Error}", target.Display, ex.Message);
+        }
     }
 
     /// <summary>Connects and reads; if that fails, drops the connection, connects again and reads once more.</summary>

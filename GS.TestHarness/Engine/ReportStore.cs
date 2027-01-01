@@ -174,13 +174,14 @@ public sealed class ReportStore(string folder)
                     reports.Add(hit.Report);
                     continue;
                 }
-                if (JsonSerializer.Deserialize<RunReport>(await File.ReadAllTextAsync(file), Json) is { } r)
+                // A file whose JSON leaves out (or nulls) what every report has isn't a report: it's left out like an unreadable one.
+                if (JsonSerializer.Deserialize<RunReport>(await File.ReadAllTextAsync(file), Json) is { Id: not null, Options: not null, Target: not null } r)
                 {
                     _cache[file] = (info.LastWriteTimeUtc, info.Length, r);
                     reports.Add(r);
                 }
             }
-            catch (Exception ex) when (ex is JsonException or IOException or NotSupportedException) { _cache.TryRemove(file, out _); }
+            catch (Exception ex) when (ex is JsonException or IOException or NotSupportedException or UnauthorizedAccessException) { _cache.TryRemove(file, out _); }
         }
         foreach (var gone in _cache.Keys.Where(k => !files.Contains(k)).ToList()) _cache.TryRemove(gone, out _);
 
@@ -258,7 +259,7 @@ public sealed class ReportStore(string folder)
         sb.AppendLine($"- DriverInfo: {r.Identity.DriverInfo}");
         sb.AppendLine($"- DriverVersion: {r.Identity.DriverVersion}, InterfaceVersion: {r.Identity.InterfaceVersion}");
         if (r.Identity.ServerDescription is { } sd) sb.AppendLine($"- Alpaca server: {sd}");
-        sb.AppendLine($"- Run: {r.Started:yyyy-MM-dd HH:mm} ({(r.Finished - r.Started)?.TotalSeconds:0} s){(r.Cancelled ? ", stopped early" : "")}{(r.CommunicationLost ? ", stopped: communication with the device was lost" : "")}, GS.TestHarness {r.HarnessVersion}");
+        sb.AppendLine($"- Run: {r.Started.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)} ({(r.Finished - r.Started)?.TotalSeconds:0} s){(r.Cancelled ? ", stopped early" : "")}{(r.CommunicationLost ? ", stopped: communication with the device was lost" : "")}, GS.TestHarness {r.HarnessVersion}");
         sb.AppendLine($"- Options: motion {(r.Options.AllowMotion ? "on" : "off")}, settings writes {(r.Options.AllowSettingsWrites ? "on" : "off")}, " +
                       $"SetPark {(r.Options.AllowSetPark ? "on" : "off")}, protocol {(r.Options.IncludeProtocol ? "on" : "off")}");
         sb.AppendLine($"- {Tiers.Name(r.Options.Tier)}{(r.Options.FollowsUp is not null ? $", following up report {r.FollowsUpReference}" : "")}");

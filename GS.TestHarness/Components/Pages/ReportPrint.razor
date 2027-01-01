@@ -118,7 +118,7 @@
     protected override async Task OnParametersSetAsync()
     {
         try { _report = await Store.LoadAsync(Id); }
-        catch (ArgumentException) { _report = null; }
+        catch (Exception ex) when (ex is ArgumentException or System.Text.Json.JsonException or IOException) { _report = null; }
         _missing = _report is null;
         // A ConformU run: what became of the problems in the log, over the tiers of its chain.
         _conformU = _report is { ConformULog: not null } ? ConformUSummary.Build(Tiers.Chain(_report, await Store.ListAsync())) : null;

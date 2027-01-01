@@ -491,7 +491,7 @@ else
         @if (Runs.IsRunning && Runs.Kind == TestKind.Load)
         {
             @* A Load run reports its elapsed time, not groups. *@
-            <div class="progress"><div style="width:@((Runs.LoadProgress?.Fraction ?? 0) * 100)%"></div></div>
+            <div class="progress"><div style="width:@(((Runs.LoadProgress?.Fraction ?? 0) * 100).ToString(System.Globalization.CultureInfo.InvariantCulture))%"></div></div>
             @if (Runs.LoadProgress is { } lp)
             {
                 <span class="muted small">@lp.Actions.ToString("N0") actions@(lp.Errors > 0 ? $", {lp.Errors:N0} errors" : "")@(lp.LateActions > 0 ? $", {lp.LateActions:N0} late" : "")</span>
@@ -499,7 +499,7 @@ else
         }
         else if (Runs.IsRunning && Runs.Progress is { } p)
         {
-            <div class="progress"><div style="width:@(100.0 * p.GroupIndex / Math.Max(1, p.GroupCount))%"></div></div>
+            <div class="progress"><div style="width:@((100.0 * p.GroupIndex / Math.Max(1, p.GroupCount)).ToString(System.Globalization.CultureInfo.InvariantCulture))%"></div></div>
         }
         <RunClock />
     </div>
@@ -848,7 +848,12 @@ else
         await PickScenarioAsync();
     }
 
-    private void PickScenario() => _ = InvokeAsync(async () => { await PickScenarioAsync(); StateHasChanged(); });
+    private void PickScenario() => _ = InvokeAsync(async () =>
+    {
+        try { await PickScenarioAsync(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { _loadError = ex.Message; }
+        StateHasChanged();
+    });
 
     private async Task PickScenarioAsync()
     {
@@ -1091,9 +1096,11 @@ else
 
     private async Task ShowGateAsync()
     {
+        GateRequest? asked = null;
         try
         {
             if (Runs.PendingGate is not { } request) return;
+            asked = request;
             var model = new GateDialogModel(request);
             _gateModel = model;
             await Dialogs.ShowAsync(model);
@@ -1104,6 +1111,8 @@ else
         {
             _gateModel = null;
             _gateShowing = false;
+            // Another question raised while this one was closing would otherwise wait for a change that never comes.
+            if (!_disposed && Runs.PendingGate is { } next && !ReferenceEquals(next, asked)) MaybeShowGate();
         }
     }
 
@@ -1147,13 +1156,17 @@ else
         _ = Task.Delay(300).ContinueWith(_ =>
         {
             _pending = false;
+            if (_disposed) return Task.CompletedTask;
             _lastRender = DateTime.UtcNow;
             return InvokeAsync(StateHasChanged);
         });
     }
 
+    private volatile bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         // Leaving the page with the question open closes it without answering: the run waits, and the page asks again when it is back.
         _gateModel?.Abandon();
         Runs.Changed -= OnChanged;

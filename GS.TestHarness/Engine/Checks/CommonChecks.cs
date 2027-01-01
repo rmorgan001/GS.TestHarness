@@ -71,6 +71,17 @@ public sealed class CommonChecks : ICheckGroup
             v => v is null ? "it returned null" : null);
         if (state is not { Ok: true, Value: { } list }) return;
 
+        // An entry that is null or has no name can't be matched to a property: reported, then left out of the rest.
+        var unnamed = list.Count(s => s?.Name is null);
+        if (unnamed > 0)
+        {
+            ctx.Report("DeviceState.Unnamed", "DeviceState", Outcome.Fail,
+                $"DeviceState has {unnamed} entr{(unnamed == 1 ? "y" : "ies")} with no name.",
+                expected: "every entry has a Name and a Value",
+                fix: "Give every DeviceState entry its property's name (the JSON field is \"Name\", with that casing).");
+            list = list.Where(s => s?.Name is not null).ToList();
+        }
+
         var duplicates = list.GroupBy(s => s.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
         if (duplicates.Count > 0)
             ctx.Report("DeviceState.Duplicates", "DeviceState", Outcome.Fail, $"DeviceState names {string.Join(", ", duplicates)} more than once.",

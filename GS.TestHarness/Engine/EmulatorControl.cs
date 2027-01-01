@@ -45,14 +45,15 @@ public sealed partial record EmulatorSpec(string? ServerPort, string? EmulatorPo
     {
         text = text.Trim();
         if (text.Equals("udp", StringComparison.OrdinalIgnoreCase)) return (new(null, null, DefaultUdpPort), null);
-        if (Regex.Match(text, @"^udp:(\d{1,5})$", RegexOptions.IgnoreCase) is { Success: true } u && int.Parse(u.Groups[1].Value) is > 0 and <= 65535 and var port)
+        if (Regex.Match(text, @"^udp:([0-9]{1,5})$", RegexOptions.IgnoreCase) is { Success: true } u
+            && int.TryParse(u.Groups[1].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var port) && port is > 0 and <= 65535)
             return (new(null, null, port), null);
         if (Pair().Match(text) is { Success: true } m && !m.Groups[1].Value.Equals(m.Groups[2].Value, StringComparison.OrdinalIgnoreCase))
             return (new(m.Groups[1].Value.ToUpperInvariant(), m.Groups[2].Value.ToUpperInvariant(), null), null);
         return (null, $"\"{text}\" isn't an emulator link: give a virtual serial pair such as COM21:COM22 (the server uses the first, the emulator the second) or udp[:port].");
     }
 
-    [GeneratedRegex(@"^(COM\d{1,3}):(COM\d{1,3})$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(COM[0-9]{1,3}):(COM[0-9]{1,3})$", RegexOptions.IgnoreCase)]
     private static partial Regex Pair();
 
     public string Describe => UdpPort is { } p ? $"UDP {p}" : $"{ServerPort} (server) to {EmulatorPort} (emulator)";
@@ -66,6 +67,7 @@ public sealed class EmulatorInstance : IAsyncDisposable
     private readonly StreamReader _reader;
     private readonly StreamWriter _writer;
     private readonly SemaphoreSlim _one = new(1, 1);
+    private bool _outOfStep; // read and written only while holding _one
 
     private EmulatorInstance(EmulatorSpec spec, Process process, NamedPipeClientStream pipe)
     {
@@ -98,7 +100,14 @@ public sealed class EmulatorInstance : IAsyncDisposable
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new InvalidOperationException("The mount emulator didn't start in time."); }
             if (line is null || !line.StartsWith("ready", StringComparison.Ordinal))
             {
-                var why = line?.StartsWith("failed:", StringComparison.Ordinal) == true ? line[7..].Trim() : (await process.StandardError.ReadToEndAsync(CancellationToken.None)).Trim();
+                string why;
+                if (line?.StartsWith("failed:", StringComparison.Ordinal) == true) why = line[7..].Trim();
+                else
+                {
+                    // The error text ends only when the emulator does, so the start's own time limit covers this read too.
+                    try { why = (await process.StandardError.ReadToEndAsync(timeout.Token)).Trim(); }
+                    catch (OperationCanceledException) when (!token.IsCancellationRequested) { why = line is null ? "it didn't say why" : $"it said \"{line}\" and didn't go on"; }
+                }
                 throw new InvalidOperationException($"The mount emulator on {spec.Describe} couldn't start: {(why.Length == 0 ? "it ended at once" : why)}");
             }
             var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
@@ -118,9 +127,16 @@ public sealed class EmulatorInstance : IAsyncDisposable
         await _one.WaitAsync();
         try
         {
+            // A reply that came too late is still in the pipe: the next command would read it as its own, and every one after would be one behind.
+            if (_outOfStep) throw new OperationCanceledException("The emulator's control pipe is out of step: an earlier reply didn't come in time.");
             await _writer.WriteLineAsync(line);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            return await _reader.ReadLineAsync(timeout.Token) ?? "";
+            try { return await _reader.ReadLineAsync(timeout.Token) ?? ""; }
+            catch (OperationCanceledException)
+            {
+                _outOfStep = true;
+                throw;
+            }
         }
         finally { _one.Release(); }
     }
@@ -189,7 +205,8 @@ public sealed class EmulatorSet : IEmulatorFaults, IAsyncDisposable
         }
         catch
         {
-            await set.DisposeAsync();
+            // The reason the start failed is the one to report, not a failure to end what had started.
+            try { await set.DisposeAsync(); } catch (Exception) { }
             throw;
         }
         return set;
@@ -241,8 +258,15 @@ public sealed class EmulatorSet : IEmulatorFaults, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var instance in _instances) await instance.DisposeAsync();
+        // One emulator that can't be ended mustn't leave the others running, holding their ports.
+        Exception? first = null;
+        foreach (var instance in _instances)
+        {
+            try { await instance.DisposeAsync(); }
+            catch (Exception ex) { first ??= ex; }
+        }
         _instances.Clear();
+        if (first is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
     }
 }
 

@@ -75,7 +75,11 @@ public sealed partial record GitHubSource(string Owner, string Repo, string? Ref
 
     private string Cache => Path.Combine(CacheRoot, Safe(Owner), Safe(Repo), Safe(Ref ?? "default-branch"));
 
-    private static bool IsDotName(string name) => name is "." or "..";
+    /// <summary>A name of only dots and spaces: Windows drops trailing dots and spaces, so ".. " or "..." is the folder above too.</summary>
+    private static bool IsDotName(string name) => name.Contains('.') && name.TrimEnd('.', ' ').Length == 0;
+
+    /// <summary>The longest the zip's body may take to arrive (the client's own timeout only covers the wait for the headers).</summary>
+    private static readonly TimeSpan BodyTimeout = TimeSpan.FromMinutes(10);
 
     private static string Safe(string name) => string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
 
@@ -145,21 +149,53 @@ public sealed partial record GitHubSource(string Owner, string Repo, string? Ref
             }
             Directory.CreateDirectory(work);
             var zip = Path.Combine(work, "repo.zip");
-            await using (var file = File.Create(zip))
-                await response.Content.CopyToAsync(file, token);
+            using (var body = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                body.CancelAfter(BodyTimeout); // a connection that stalls part-way would otherwise never end
+                await using var file = File.Create(zip);
+                await response.Content.CopyToAsync(file, body.Token);
+            }
             var unpacked = Path.Combine(work, "unpacked");
             ZipFile.ExtractToDirectory(zip, unpacked);
             // The zip holds one folder, "owner-repo-commit".
             var top = Directory.GetDirectories(unpacked) is [var only] && Directory.GetFiles(unpacked).Length == 0 ? only : unpacked;
 
-            if (Directory.Exists(Cache)) Directory.Delete(Cache, recursive: true);
-            Directory.CreateDirectory(Cache);
-            Directory.Move(top, Path.Combine(Cache, "src"));
-            await File.WriteAllTextAsync(Path.Combine(Cache, Marker), $"{url}\n{DateTime.UtcNow:O}\n{access}\n", token);
+            // The copy kept so far is moved aside whole (which either happens or, with a file of it open, doesn't: it's never
+            // left half deleted), and put back if the new one can't take its place.
+            string? old = null;
+            if (Directory.Exists(Cache))
+            {
+                old = Path.Combine(CacheRoot, ".old-" + Guid.NewGuid().ToString("N"));
+                Directory.Move(Cache, old);
+            }
+            try
+            {
+                Directory.CreateDirectory(Cache);
+                Directory.Move(top, Path.Combine(Cache, "src"));
+                await File.WriteAllTextAsync(Path.Combine(Cache, Marker), $"{url}\n{DateTime.UtcNow:O}\n{access}\n", CancellationToken.None);
+            }
+            catch when (old is not null)
+            {
+                try
+                {
+                    if (Directory.Exists(Cache)) Directory.Delete(Cache, recursive: true);
+                    Directory.Move(old, Cache);
+                    old = null;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                throw;
+            }
+            if (old is not null)
+            {
+                try { Directory.Delete(old, recursive: true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
             if (SubPath is not null && LocalFolder is null) return $"The repository has no folder {SubPath}. {AccessDescription(access)}";
             return null;
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or OperationCanceledException)
         {
             return $"Couldn't download {Display} from GitHub: {ex.Message} {AccessDescription(access)}";
         }

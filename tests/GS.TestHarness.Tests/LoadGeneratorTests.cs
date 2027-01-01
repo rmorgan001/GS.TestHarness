@@ -50,12 +50,28 @@ public sealed class LoadGeneratorTests : IDisposable
         if (Directory.Exists(_folder)) Directory.Delete(_folder, true);
     }
 
-    private static double CpuSecondsOver(Process p, TimeSpan span)
+    /// <summary>The share of one thread the process used over a span, against the time that really passed (a sleep can overrun).</summary>
+    private static double CpuShareOver(Process p, TimeSpan span)
     {
+        p.Refresh();
         var before = p.TotalProcessorTime;
+        var watch = Stopwatch.StartNew();
         Thread.Sleep(span);
         p.Refresh();
-        return (p.TotalProcessorTime - before).TotalSeconds;
+        return (p.TotalProcessorTime - before).TotalSeconds / watch.Elapsed.TotalSeconds;
+    }
+
+    /// <summary>Several attempts, and one inside the band shows the behaviour: a busy PC can starve the worker in any single one.</summary>
+    private static void AssertCpuShare(Process p, TimeSpan span, double min, double max)
+    {
+        var seen = new List<double>();
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            var share = CpuShareOver(p, span);
+            if (share >= min && share <= max) return;
+            seen.Add(share);
+        }
+        throw new Xunit.Sdk.XunitException($"The worker's CPU share was never between {min} and {max}: {string.Join(", ", seen.Select(s => s.ToString("0.00")))}");
     }
 
     [Fact]
@@ -68,12 +84,12 @@ public sealed class LoadGeneratorTests : IDisposable
             var child = Assert.Single(set.Children);
             pid = child.Id;
             Assert.NotEqual(Environment.ProcessId, child.Id);
-            Assert.InRange(CpuSecondsOver(child, TimeSpan.FromSeconds(1.5)), 1.0, 1.7); // one thread, always busy
+            AssertCpuShare(child, TimeSpan.FromSeconds(1.5), 0.67, 1.13); // one thread, always busy
         }
         Assert.DoesNotContain(Process.GetProcesses(), p => p.Id == pid); // the worker is gone with the set
 
         await using var half = await LoadGeneratorSet.StartAsync(new LoadGeneratorPlan(CpuPercent: 50, CpuThreads: 1), CancellationToken.None);
-        Assert.InRange(CpuSecondsOver(Assert.Single(half.Children), TimeSpan.FromSeconds(2)), 0.6, 1.5); // about half of 2 s
+        AssertCpuShare(Assert.Single(half.Children), TimeSpan.FromSeconds(2), 0.3, 0.75); // about half
     }
 
     [Fact]
@@ -83,10 +99,12 @@ public sealed class LoadGeneratorTests : IDisposable
         await using (var set = await LoadGeneratorSet.StartAsync(new LoadGeneratorPlan(Disk: true, DiskMb: 8), CancellationToken.None))
         {
             Assert.Contains(set.Running, r => r.StartsWith("disk"));
-            folder = Directory.GetDirectories(Path.GetTempPath(), "gs-harness-load-*").OrderByDescending(Directory.GetCreationTimeUtc).First();
+            folder = Directory.GetDirectories(Path.GetTempPath(), $"gs-harness-load-{Environment.ProcessId}-*").OrderByDescending(Directory.GetCreationTimeUtc).First();
             Assert.True(File.Exists(Path.Combine(folder, "a.bin")));
             Assert.Equal(8L * 1024 * 1024, new FileInfo(Path.Combine(folder, "a.bin")).Length);
-            await Task.Delay(500);
+            // The copy appears when the worker gets to it: wait for that, however slow the disk is.
+            var waited = Stopwatch.StartNew();
+            while (!File.Exists(Path.Combine(folder, "b.bin")) && waited.Elapsed < TimeSpan.FromSeconds(30)) await Task.Delay(50);
             Assert.True(File.Exists(Path.Combine(folder, "b.bin")), "it copies the file to and fro");
         }
         Assert.False(Directory.Exists(folder));

@@ -29,7 +29,8 @@ namespace GS.TestHarness;
 /// GS.TestHarness --run COM [--progid ASCOM.GS.Sky.Telescope] [--motion] ...
 /// GS.TestHarness --run Load (--progid ASCOM.GS.Mount1.Telescope | --host localhost --port 31416 --device 0) --scenario S5 [--minutes n] [--slots 1,2] [--baseline 1-RLT0200 ...] [--dry-run] ...
 /// </code>
-/// The report is saved like a run from the web page. Exit code: 0 no failures, 1 failures or errors, 2 bad arguments.
+/// The report is saved like a run from the web page. Exit code: 0 no failures, 1 failures or errors (or the run couldn't be
+/// made, or the report or --md file couldn't be written), 2 bad arguments, 3 the run was stopped before it finished.
 /// </summary>
 public static class Cli
 {
@@ -89,6 +90,14 @@ public static class Cli
                 : $"Next download: {GitHubSource.AccessDescription(GitHubSource.InitialAccess)}";
             Console.WriteLine($"Source {savedRepo.Display}: {access}");
         }
+
+        // A number that can't be read is a mistake, not a reason to test the default port or device instead.
+        foreach (var numeric in new[] { "--port", "--device", "--drift-seconds", "--slew-timeout", "--call-timeout", "--flip-angle" })
+            if (Flag(numeric) && !int.TryParse(Value(numeric), out _))
+            {
+                Console.Error.WriteLine($"{numeric} must be followed by a whole number{(Value(numeric) is { } given ? $", not \"{given}\"" : "")}.");
+                return 2;
+            }
 
         var target = new TestTarget
         {
@@ -163,7 +172,13 @@ public static class Cli
                 Console.Error.WriteLine($"--run Load: {mismatch}");
                 return 2;
             }
-            if (Flag("--dry-run") && loadArgs.Follow is null) return LoadDryRun(target, server, options, loadArgs, scenario);
+            if (Flag("--dry-run") && loadArgs.Follow is not null)
+            {
+                // A follow-up picks its scenarios from the saved run: there is no plan to print, and it must not run for real.
+                Console.Error.WriteLine("--run Load: --dry-run can't be used with --follow. Nothing was connected or moved.");
+                return 2;
+            }
+            if (Flag("--dry-run")) return LoadDryRun(target, server, options, loadArgs, scenario);
             return await LoadRun.RunAsync(target, server, options, loadArgs, scenario, store, Value("--md"), gatePolicy, locator);
         }
 
@@ -350,7 +365,19 @@ public static class Cli
             Console.Error.WriteLine($"The report couldn't be saved to {store.Folder}: {ex.Message}");
         }
         var markdown = ReportStore.ToMarkdown(report);
-        if (markdownPath is { } md) await File.WriteAllTextAsync(md, markdown);
+        var markdownWritten = true;
+        if (markdownPath is { } md)
+        {
+            try
+            {
+                await File.WriteAllTextAsync(md, markdown);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                markdownWritten = false;
+                Console.Error.WriteLine($"--md {md}: the report couldn't be written there: {ex.Message}");
+            }
+        }
 
         Console.WriteLine();
         Console.WriteLine($"{report.Label}: {report.Count(Outcome.Fail)} failed, {report.Count(Outcome.Error)} errors, " +
@@ -366,7 +393,7 @@ public static class Cli
             Console.Error.WriteLine("The run was stopped before it finished.");
             return 3;
         }
-        return report.Count(Outcome.Fail) + report.Count(Outcome.Error) > 0 ? 1 : 0;
+        return report.Count(Outcome.Fail) + report.Count(Outcome.Error) > 0 || !markdownWritten ? 1 : 0;
     }
 
     /// <summary>

@@ -47,6 +47,7 @@ public sealed class RegistrationChecks : ICheckGroup
 
         // ASCOM Profile: what the Chooser and clients list.
         string? profileName = null;
+        var profileRead = true;
         try
         {
             profileName = ASCOM.Com.Profile.GetDrivers(ASCOM.Common.DeviceTypes.Telescope)
@@ -54,9 +55,11 @@ public sealed class RegistrationChecks : ICheckGroup
         }
         catch (Exception ex)
         {
+            profileRead = false;
             ctx.Report("Profile", "ASCOM Profile", Outcome.Error, $"Couldn't read the ASCOM Profile: {ex.Message}");
         }
-        ctx.Report("Profile", "ASCOM Profile", profileName is null ? Outcome.Fail : string.IsNullOrWhiteSpace(profileName) ? Outcome.Warning : Outcome.Pass,
+        // A Profile that couldn't be read says nothing about whether the driver is in it.
+        if (profileRead) ctx.Report("Profile", "ASCOM Profile", profileName is null ? Outcome.Fail : string.IsNullOrWhiteSpace(profileName) ? Outcome.Warning : Outcome.Pass,
             profileName is null ? $"{progId} isn't registered in the ASCOM Profile as a telescope driver."
                 : string.IsNullOrWhiteSpace(profileName) ? $"{progId} is in the ASCOM Profile but has no name." : $"ASCOM Profile: \"{profileName}\" ({progId}).",
             fix: "Register the driver with the ASCOM Profile (Profile.Register plus a description) in the installer or the " +
@@ -98,7 +101,13 @@ public sealed class RegistrationChecks : ICheckGroup
             }
             found.Add(label);
             var exe = ExecutableOf(server);
-            var exists = exe is null || File.Exists(exe);
+            // Only a full path can be checked from here: a bare name (mscoree.dll for a .NET Framework in-process
+            // driver) is found by Windows, not in this program's folder; and a 32-bit entry under System32 is really
+            // in SysWOW64, which a 64-bit process doesn't see at that path.
+            var checkable = exe is not null && Path.IsPathFullyQualified(exe)
+                            && !(label == "32-bit" && Environment.Is64BitProcess
+                                 && exe.StartsWith(Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase));
+            var exists = !checkable || File.Exists(exe);
             ctx.Report($"Server.{label}", "COM registration", exists ? Outcome.Pass : Outcome.Fail,
                 exists ? $"{label} clients: {kind} {server}" : $"{label} clients: {kind} points at a program that isn't there.",
                 actual: server,

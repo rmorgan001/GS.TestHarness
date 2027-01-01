@@ -38,7 +38,9 @@ public sealed class MotionChecks : ICheckGroup
     public async Task RunAsync(CheckContext ctx)
     {
         var c = ctx.Caps;
-        var wasTracking = (await ctx.TryAsync(t => t.Tracking)).Value;
+        // A read that failed says nothing about the state: tracking is then left alone at the end, not "restored" to false.
+        var trackingRead = await ctx.TryAsync(t => t.Tracking);
+        var wasTracking = trackingRead.Value;
         var wasParked = (await ctx.TryAsync(t => t.AtPark)).Value;
         // Where the mount was before anything moves (not in a ConformU run, which looks at its problem members only).
         if (ctx.Options.Members is null) await StartPositionAsync(ctx);
@@ -80,8 +82,12 @@ public sealed class MotionChecks : ICheckGroup
             // Leave the mount as it was found: stopped, tracking as before, parked if it was.
             await ctx.TryAsync(t => { if (t.Slewing) t.AbortSlew(); });
             for (var axis = 0; axis < 3; axis++)
-                if (c.CanMoveAxis[axis]) await ctx.TryAsync(t => t.MoveAxis((TelescopeAxis)axis, 0));
-            if (c.CanSetTracking) await ctx.TryAsync(t => t.Tracking = wasTracking);
+            {
+                if (!c.CanMoveAxis[axis]) continue;
+                var stopAxis = (TelescopeAxis)axis; // a copy: a call that starts late must not see the loop's next value
+                await ctx.TryAsync(t => t.MoveAxis(stopAxis, 0));
+            }
+            if (c.CanSetTracking && trackingRead.Ok) await ctx.TryAsync(t => t.Tracking = wasTracking);
             if (wasParked && c.CanPark)
             {
                 await ctx.TryAsync(t => t.Park(), ctx.SlewTimeout);
@@ -617,10 +623,20 @@ public sealed class MotionChecks : ICheckGroup
             }
         }
 
-        await ctx.ExpectErrorAsync("SyncToCoordinates.InvalidRa", "SyncToCoordinates", "SyncToCoordinates(25, dec)",
+        var badRa = await ctx.ExpectErrorAsync("SyncToCoordinates.InvalidRa", "SyncToCoordinates", "SyncToCoordinates(25, dec)",
             t => t.SyncToCoordinates(25, dec), AscomErrorKind.InvalidValue, "right ascension is 0 up to 24 hours");
-        await ctx.ExpectErrorAsync("SyncToCoordinates.InvalidDec", "SyncToCoordinates", "SyncToCoordinates(ra, 91)",
+        var badDec = await ctx.ExpectErrorAsync("SyncToCoordinates.InvalidDec", "SyncToCoordinates", "SyncToCoordinates(ra, 91)",
             t => t.SyncToCoordinates(ra, 91), AscomErrorKind.InvalidValue, "declination is -90 to 90 degrees");
+        // A driver that wrongly took an invalid sync has moved its pointing model: sync back to where the mount was.
+        if (badRa.Ok || badDec.Ok)
+        {
+            using var restoring = ctx.Restoring();
+            var undo = await ctx.TryAsync(t => t.SyncToCoordinates(ra, dec));
+            if (!undo.Ok)
+                ctx.Report("SyncToCoordinates.Restore", "SyncToCoordinates", Outcome.Error,
+                    "Couldn't sync back after an invalid sync was accepted: the mount's pointing may be out.",
+                    actual: undo.ErrorText, fix: "Sync the mount on a known star (or restart the simulator) before using it.");
+        }
 
         // Not checked: a sync with Tracking false. The documentation only says it "may throw DriverException", and
         // ConformU doesn't test it.
@@ -766,8 +782,14 @@ public sealed class MotionChecks : ICheckGroup
                                     actual: undo.ErrorText, fix: "Sync the mount on a known star (or restart the simulator) before using it.");
                         }
                     }
-                    await ctx.ExpectErrorAsync("SyncToAltAz.InvalidAlt", "SyncToAltAz", "SyncToAltAz(az, 100)",
+                    var badAlt = await ctx.ExpectErrorAsync("SyncToAltAz.InvalidAlt", "SyncToAltAz", "SyncToAltAz(az, 100)",
                         t => t.SyncToAltAz(h.Az, 100), AscomErrorKind.InvalidValue, "an altitude of 100 degrees is invalid");
+                    // A driver that wrongly took it has moved its pointing model: sync back to where the mount was.
+                    if (badAlt.Ok)
+                    {
+                        using var restoring = ctx.Restoring();
+                        await ctx.TryAsync(t => t.SyncToAltAz(h.Az, h.Alt));
+                    }
                 }
             }
         }
@@ -861,12 +883,14 @@ public sealed class MotionChecks : ICheckGroup
             var moving = Stopwatch.StartNew();
             await Task.Delay(1500, ctx.Token);
             var slewing = await ctx.TryAsync(t => t.Slewing);
+            // Stop before reporting (a report can take a while, and the axis would turn on through it), and time the
+            // move up to the stop, which is how long the axis really turned.
+            var stop = await ctx.TryAsync(t => t.MoveAxis(axis, 0));
             var forwardSeconds = moving.Elapsed.TotalSeconds;
             ctx.Report($"{id}.Slewing", "MoveAxis", slewing is { Ok: true, Value: true } ? Outcome.Pass : Outcome.Fail,
                 slewing is { Ok: true, Value: true } ? "Slewing is true while an axis moves." : "Slewing is false while MoveAxis is moving an axis.",
                 expected: "Slewing true", actual: slewing.Ok ? slewing.Value.ToString() : slewing.ErrorText,
                 fix: "Slewing must be true while any axis is moving under MoveAxis, so clients know the mount is moving.");
-            var stop = await ctx.TryAsync(t => t.MoveAxis(axis, 0));
             var stopped = await ctx.WaitUntilAsync(t => !t.Slewing, TimeSpan.FromSeconds(15));
             // Slewing false isn't proof the axis has stopped (some mounts drop it and then decelerate): wait for the
             // position itself to hold still before reading it.
@@ -893,8 +917,8 @@ public sealed class MotionChecks : ICheckGroup
             var reverse = await ctx.TryAsync(t => t.MoveAxis(axis, -rate));
             var reversing = Stopwatch.StartNew();
             await Task.Delay(1500, ctx.Token);
-            var backSeconds = reversing.Elapsed.TotalSeconds;
             await ctx.TryAsync(t => t.MoveAxis(axis, 0));
+            var backSeconds = reversing.Elapsed.TotalSeconds;
             ctx.Report($"{id}.Negative", "MoveAxis", reverse.Ok ? Outcome.Pass : Outcome.Warning,
                 reverse.Ok ? "A negative rate (the other direction) was accepted." : "A negative rate was refused.",
                 actual: reverse.ErrorText, fix: "MoveAxis takes the direction from the rate's sign: -rate must be accepted wherever +rate is.");
@@ -932,8 +956,15 @@ public sealed class MotionChecks : ICheckGroup
             && ValidRates(ctx.Facts.GetValueOrDefault("AxisRates.Primary")) is { Count: > 0 } p && p.Max(r => r.Maximum) > 0
             && ValidRates(ctx.Facts.GetValueOrDefault("AxisRates.Secondary")) is { Count: > 0 } s && s.Max(r => r.Maximum) > 0)
         {
-            var rp = Math.Clamp(1.0, p.Min(r => r.Minimum), p.Max(r => r.Maximum));
-            var rs = Math.Clamp(1.0, s.Min(r => r.Minimum), s.Max(r => r.Maximum));
+            // Inside one range, as the single-axis check: a rate clamped across all the ranges can land in a gap between them.
+            static double RateIn(IEnumerable<(double Minimum, double Maximum)> ranges)
+            {
+                var range = ranges.First(r => r.Maximum > 0);
+                var rate = Math.Clamp(1.0, range.Minimum, range.Maximum);
+                return rate == 0 ? range.Maximum : rate;
+            }
+            var rp = RateIn(p.Select(r => (r.Minimum, r.Maximum)));
+            var rs = RateIn(s.Select(r => (r.Minimum, r.Maximum)));
             var a = await ctx.TryAsync(t => t.MoveAxis(TelescopeAxis.Primary, rp));
             var b = await ctx.TryAsync(t => t.MoveAxis(TelescopeAxis.Secondary, rs));
             await Task.Delay(1000, ctx.Token);

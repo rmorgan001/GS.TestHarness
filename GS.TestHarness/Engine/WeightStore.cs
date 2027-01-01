@@ -47,7 +47,7 @@ public sealed class WeightStore
         {
             if (File.Exists(_path) && JsonSerializer.Deserialize<Saved>(File.ReadAllText(_path)) is { } saved)
             {
-                foreach (var (key, weight) in saved.Weights)
+                foreach (var (key, weight) in saved.Weights ?? []) // "Weights": null in a hand-edited file
                     if (TestCatalog.Entry(key) is not null && weight is >= TestWeights.Min and <= TestWeights.Max && weight != TestWeights.Default(key))
                         _weights[key] = weight; // a test since removed from the catalog, or a weight out of range, is dropped
                 if (saved.Limit is { } limit) _limit = Math.Clamp(limit, 1, 10_000);
@@ -206,7 +206,16 @@ public sealed class WeightStore
         TestWeights.Apply(_weights, _limit);
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var saved = new Saved { Limit = _limit == TestWeights.DefaultLimit ? null : _limit, Weights = new(_weights.OrderBy(w => w.Key, StringComparer.Ordinal)) };
-        File.WriteAllText(_path + ".tmp", JsonSerializer.Serialize(saved, ReportStore.Json));
-        File.Move(_path + ".tmp", _path, overwrite: true);
+        // A temporary name of its own, so the app and a command-line run saving at once don't share one.
+        var temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(saved, ReportStore.Json));
+            File.Move(temp, _path, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
 }

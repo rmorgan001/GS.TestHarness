@@ -138,7 +138,7 @@ else if (_report is { } r)
                     {
                         var self = c.Id == r.Id;
                         <tr class="@(self ? "current" : null)">
-                            <td class="tier-cell" style="padding-left:@((c.Options.Tier - 1) * 1.2 + .6)rem">
+                            <td class="tier-cell" style="padding-left:@(((c.Options.Tier - 1) * 1.2 + .6).ToString(System.Globalization.CultureInfo.InvariantCulture))rem">
                                 <span class="tier-badge tier-@c.Options.Tier">Tier @c.Options.Tier</span>
                             </td>
                             <td>

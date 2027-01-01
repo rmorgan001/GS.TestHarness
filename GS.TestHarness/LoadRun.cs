@@ -244,7 +244,9 @@ internal static class LoadRun
         var several = slots.Count > 1;
         foreach (var baselineRef in args.BaselineReports)
         {
-            var clean = await store.LoadAsync(baselineRef);
+            RunReport? clean;
+            try { clean = await store.LoadAsync(baselineRef); }
+            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { return new LoadSetup(null, null, $"--baseline {baselineRef}: that report couldn't be read: {ex.Message}"); }
             if (clean?.Load is null) return new LoadSetup(null, null, $"--baseline {baselineRef}: there's no saved Load report with that ID or reference.");
             if (several ? clean.Target.Codebase != target.Codebase || !GsMountsNames.IsDriver(clean.Target.ProgId) : !TestTarget.SameDevice(clean.Target, target))
                 return new LoadSetup(null, null, $"--baseline {baselineRef}: that report is of a different server or device.");
@@ -276,7 +278,8 @@ internal static class LoadRun
         RunReport? baseline = null;
         if (args.Compare is { } reference)
         {
-            baseline = await store.LoadAsync(reference);
+            try { baseline = await store.LoadAsync(reference); }
+            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { return new LoadSetup(null, null, $"--compare {reference}: that report couldn't be read: {ex.Message}"); }
             if (baseline?.Load is null) return new LoadSetup(null, null, $"--compare {reference}: there's no saved Load report with that ID or reference.");
         }
         else

@@ -114,7 +114,7 @@ internal static class LoadFollowUp
             return new LoadOutcome { Failure = mismatch, BadOptions = true };
 
         var capped = plan.Args.Minutes is null && scenario.Length > LoadTiers.RepeatLength;
-        var minutes = plan.Args.Minutes ?? (int)Math.Min(scenario.Minutes, LoadTiers.RepeatLength.TotalMinutes);
+        var minutes = plan.Args.Minutes ?? Math.Max(1, (int)Math.Ceiling(Math.Min(scenario.Minutes, LoadTiers.RepeatLength.TotalMinutes))); // whole minutes, and never none
         var causes = LoadTiers.Problems(from).Select(p => (Limit: p.Member, Cause: LoadTiers.CauseOf(p) ?? LoadCause.Unknown)).ToList();
 
         var runs = new List<LoadOutcome>();

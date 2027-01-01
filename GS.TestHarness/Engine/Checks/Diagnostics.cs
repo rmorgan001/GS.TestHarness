@@ -92,7 +92,9 @@ internal static class Diagnostics
         }
 
         var c = ctx.Caps;
-        var wasTracking = (await ctx.TryAsync(t => t.Tracking)).Value;
+        // Kept as the call, not just its value: a failed read must not be "restored" as tracking off.
+        var tracking = await ctx.TryAsync(t => t.Tracking);
+        var wasTracking = tracking.Value;
         var rate = await ctx.TryAsync(t => t.TrackingRate);
         try
         {
@@ -135,7 +137,7 @@ internal static class Diagnostics
             if (c.CanSetDeclinationRate) await ctx.TryAsync(t => t.DeclinationRate = 0);
             await ctx.WaitUntilAsync(t => !t.IsPulseGuiding, TimeSpan.FromSeconds(10), 100);
             if (rate.Ok) await ctx.TryAsync(t => t.TrackingRate = rate.Value);
-            if (c.CanSetTracking) await ctx.TryAsync(t => t.Tracking = wasTracking);
+            if (c.CanSetTracking && tracking.Ok) await ctx.TryAsync(t => t.Tracking = wasTracking);
         }
     }
 
@@ -258,6 +260,16 @@ internal static class Diagnostics
         {
             fittedDev = ok.Where(r => !smallOk.Contains(r) || Math.Abs(r.Fitted!.Value - 1) <= 0.03).Select(r => Math.Abs(r.Fitted!.Value - 1)).DefaultIfEmpty(fittedDev).Max();
             var conformUDev = ok.Where(r => Math.Abs(r.Value) == Offset(SmallArcsec)).Select(r => Math.Abs(r.TwoPoint!.Value - 1)).DefaultIfEmpty(0).Max();
+            if (conformUDev <= 0.05 && ok.Count < results.Count)
+            {
+                // Some offsets were refused or couldn't be read: what was measured is right, but that isn't all four.
+                var unmeasured = results.Count - ok.Count;
+                ctx.Report(id, area.Member, Outcome.Warning,
+                    $"Not fully measured: {area.Member} moved the mount within 3% of the expected rate at the {ok.Count} offset{(ok.Count == 1 ? "" : "s")} " +
+                    $"that could be measured, but {unmeasured} of {results.Count} {(unmeasured == 1 ? "was" : "were")} refused or couldn't be read " +
+                    "(listed below), so ConformU's result isn't ruled out.", expected: conformU, actual: actual);
+                return;
+            }
             if (conformUDev <= 0.05)
             {
                 ctx.Report(id, area.Member, Outcome.Info,
@@ -500,6 +512,8 @@ internal static class Diagnostics
         {
             (_, Outcome.Error) => "tier 3 couldn't measure it, so tier 2's recommendation stands unverified",
             (null, _) => "tier 2's finding isn't at hand to compare with, so this is tier 3's own",
+            (_, Outcome.Info) when cause.Message.StartsWith("The rate is right", StringComparison.Ordinal)
+                => "tier 3 finds the rate right, and the position readings' resolution explains the result",
             (_, Outcome.Info) => "tier 3 doesn't confirm tier 2: measured more thoroughly, the problem didn't show",
             (Outcome.Fail, Outcome.Fail) => "tier 3 confirms tier 2's fault in the driver, and pins down its cause",
             (Outcome.Fail, Outcome.Warning) => "tier 3 overturns tier 2: the driver's rate is right, and the result comes from the position readings",

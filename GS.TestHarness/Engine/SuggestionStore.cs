@@ -66,8 +66,17 @@ public sealed class SuggestionStore(ReportStore reports)
     private async Task SaveAsync(List<StoredSuggestion> all)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(PathOf)!);
-        await File.WriteAllTextAsync(PathOf + ".tmp", JsonSerializer.Serialize(all, ReportStore.Json));
-        File.Move(PathOf + ".tmp", PathOf, overwrite: true);
+        // A temporary name of its own, so the app and a command-line run saving at once don't share one.
+        var temp = PathOf + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(all, ReportStore.Json));
+            File.Move(temp, PathOf, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
 
     /// <summary>Every suggestion kept, heaviest first.</summary>

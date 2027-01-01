@@ -243,7 +243,10 @@ public sealed class SettingsChecks : ICheckGroup
         try
         {
             var read = write.Ok ? await ctx.TryAsync(t => t.UTCDate) : null;
-            var diff = read is { Ok: true } ? Math.Abs((read.Value - ahead).TotalSeconds) : double.NaN;
+            // As the Properties check reads it: only a value marked Local is converted to UTC before comparing.
+            var diff = read is { Ok: true }
+                ? Math.Abs(((read.Value.Kind == DateTimeKind.Local ? read.Value.ToUniversalTime() : read.Value) - ahead).TotalSeconds)
+                : double.NaN;
             var ok = write.Ok && diff <= 5;
             ctx.Report("UTCDate.Write", "UTCDate", ok ? Outcome.Pass : Outcome.Fail,
                 ok ? "UTCDate set an hour ahead and read back." : write.Ok ? "UTCDate didn't read back what was written." : "Writing UTCDate raised an error.",

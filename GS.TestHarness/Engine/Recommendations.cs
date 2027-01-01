@@ -175,7 +175,7 @@ public static class RecommendationBuilder
         sb.AppendLine($"From the latest run of each device ({set.Runs.Count} run{(set.Runs.Count == 1 ? "" : "s")}):");
         sb.AppendLine();
         foreach (var run in set.Runs)
-            sb.AppendLine($"- {run.Reference} · {run.Label} · {run.Started:yyyy-MM-dd HH:mm} · {run.Target.Display}{(run.Cancelled ? " · stopped early" : "")}");
+            sb.AppendLine($"- {run.Reference} · {run.Label} · {run.Started.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)} · {run.Target.Display}{(run.Cancelled ? " · stopped early" : "")}");
 
         if (set.Recommendations.Count == 0)
         {
@@ -190,7 +190,8 @@ public static class RecommendationBuilder
             {
                 sb.AppendLine();
                 sb.AppendLine($"### {r.Worst}: {Inline(r.Member)}");
-                sb.AppendLine($"Test {TestNumbers.Of(r.Id)}: {Code(r.Id)}");
+                // A finding with no test number (a ConformU verdict, say) is named by its ID alone, not as "Test 0".
+                sb.AppendLine(TestNumbers.Of(r.Id) is > 0 and var number ? $"Test {number}: {Code(r.Id)}" : Code(r.Id));
                 sb.AppendLine();
                 if (r.Fixes.Count == 0) sb.AppendLine("- Recommendation: none recorded; see the expected and actual values below.");
                 foreach (var fix in r.Fixes) sb.AppendLine($"- Recommendation: {Inline(fix)}");
@@ -198,7 +199,7 @@ public static class RecommendationBuilder
                 if (r.Reference is not null) sb.AppendLine($"- Reference: {Inline(r.Reference)}");
                 foreach (var hit in r.Hits)
                 {
-                    sb.AppendLine($"- {hit.Result.Outcome} ({hit.Run.Reference}, {hit.Run.Label}, {hit.Run.Started:yyyy-MM-dd HH:mm}): {Inline(hit.Result.Message)}");
+                    sb.AppendLine($"- {hit.Result.Outcome} ({hit.Run.Reference}, {hit.Run.Label}, {hit.Run.Started.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)}): {Inline(hit.Result.Message)}");
                     if (hit.Result.Expected is not null) sb.AppendLine($"  - Expected: {Inline(hit.Result.Expected)}");
                     if (hit.Result.Actual is not null) AppendActual(sb, hit.Result.Actual);
                 }

@@ -80,7 +80,7 @@ else
                                 @if (r.Actual is not null) { <dt>Actual</dt><dd class="pre">@r.Actual</dd> }
                                 @if (r.Fix is not null) { <dt>How to fix</dt><dd class="fix">@r.Fix <button type="button" class="link" title="Copy the fix text to the clipboard" @onclick="() => CopyAsync(r)" @onclick:stopPropagation="true">@(_copied == r.Id ? "Copied" : "Copy")</button></dd> }
                                 @if (r.Source is not null) { <dt>Code to check</dt><dd class="mono">@r.Source</dd> }
-                                @if (r.Reference is not null) { <dt>Reference</dt><dd><a href="@r.Reference" target="_blank" rel="noopener">@r.Reference</a></dd> }
+                                @if (r.Reference is not null) { <dt>Reference</dt><dd>@if (IsWebLink(r.Reference)) { <a href="@r.Reference" target="_blank" rel="noopener">@r.Reference</a> } else { <span>@r.Reference</span> }</dd> }
                             </dl>
                         </td>
                     </tr>
@@ -91,6 +91,10 @@ else
 }
 
 @code {
+    // A reference comes from a saved report file: only a web address becomes a link (never javascript: and the like).
+    private static bool IsWebLink(string? text) => text is not null
+        && (text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || text.StartsWith("http://", StringComparison.OrdinalIgnoreCase));
+
     [Inject] private IJSRuntime JS { get; set; } = default!;
 
     /// <summary>What the failed tests' weights may add up to before a tier is stopped (shown with the total), if known.</summary>

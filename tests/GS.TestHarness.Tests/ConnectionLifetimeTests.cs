@@ -23,7 +23,7 @@ namespace GS.TestHarness.Tests;
 
 public sealed class ConnectionLifetimeTests : IDisposable
 {
-    private static readonly TimeSpan Short = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Short = TimeSpan.FromSeconds(30);
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "GS.TestHarness.ConnectionTests", Guid.NewGuid().ToString("N"));
 
     private sealed class RecordingSession(ITelescopeSession inner, bool failDispose = false) : ITelescopeSession

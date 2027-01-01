@@ -74,9 +74,15 @@ public sealed class ConnectionChecks : ICheckGroup
                     "When Connect() returned, neither Connecting nor Connected was true.",
                     expected: "Connecting true (or Connected true if it was already connected)", actual: "Connecting false, Connected false",
                     fix: "Set Connecting to true before Connect() returns, and keep it true until the connection attempt has ended.");
-            var finished = await ctx.WaitUntilAsync(t => !t.Connecting, TimeSpan.FromSeconds(30), 100);
+            // Read once first: a Connecting that raises an error isn't "still true", and waiting 30 s on it tells nothing.
+            var connecting = await ctx.TryAsync(t => t.Connecting);
+            var finished = !connecting.Ok || await ctx.WaitUntilAsync(t => !t.Connecting, TimeSpan.FromSeconds(30), 100);
             var connected = await ctx.TryAsync(t => t.Connected);
-            if (!finished)
+            if (!connecting.Ok)
+                ctx.Report("Connecting.AfterConnect", "Connecting", Outcome.Fail, "Connecting couldn't be read after Connect().",
+                    expected: "false once connected", actual: connecting.ErrorText,
+                    fix: "Connecting must always be readable: true while a connection attempt is under way, false otherwise.");
+            else if (!finished)
                 ctx.Report("Connecting.AfterConnect", "Connecting", Outcome.Fail, "Connecting stayed true for 30 s after Connect().",
                     expected: "false once connected", actual: "true",
                     fix: "Set Connecting back to false when the connection attempt ends, whether it succeeded or failed.");
@@ -108,7 +114,8 @@ public sealed class ConnectionChecks : ICheckGroup
             again.Ok ? "Connect() while connected: no error." : "Connect() while connected raised an error.",
             expected: "no error", actual: again.ErrorText, ms: again.Ms,
             fix: "Connect() on a connected device must do nothing and not raise an error.");
-        await ctx.WaitUntilAsync(t => !t.Connecting, TimeSpan.FromSeconds(30), 100);
+        if ((await ctx.TryAsync(t => t.Connecting)).Ok)
+            await ctx.WaitUntilAsync(t => !t.Connecting, TimeSpan.FromSeconds(30), 100);
 
         var setTrue = await ctx.TryAsync(t => t.Connected = true, TimeSpan.FromSeconds(30));
         ctx.Report("Connected.SetTrueWhenConnected", "Connected", setTrue.Ok ? Outcome.Pass : Outcome.Fail,

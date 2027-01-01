@@ -22,7 +22,7 @@ namespace GS.TestHarness.Tests;
 /// <summary>The Load test's files: built-in ones, the user's own copies, and which wins.</summary>
 public sealed class LoadFilesTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "gs-harness-load-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "gs-harness-loadfiles-" + Guid.NewGuid().ToString("N"));
     private string BuiltIn => Path.Combine(_root, "app", "TestFiles", "Load");
     private string User => Path.Combine(_root, "Documents", "Load");
 

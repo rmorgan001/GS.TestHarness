@@ -55,6 +55,13 @@ jobs:
             --logger trx --logger "console;verbosity=normal" --results-directory TestResults `
             --blame-hang-timeout 5m --blame-hang-dump-type none @filter
           if ($LASTEXITCODE) { throw "Tests failed ($LASTEXITCODE)" }
+          # dotnet test also exits 0 when the filter matches nothing: a run that tested nothing must not pass.
+          $total = 0
+          foreach ($trx in Get-ChildItem TestResults -Filter *.trx -Recurse) {
+            $total += [int]([xml](Get-Content $trx.FullName -Raw)).TestRun.ResultSummary.Counters.total
+          }
+          if ($total -eq 0) { throw "No tests ran, so nothing was checked." }
+          Write-Host "$total tests ran."
 
       - name: Upload test results
         if: always()

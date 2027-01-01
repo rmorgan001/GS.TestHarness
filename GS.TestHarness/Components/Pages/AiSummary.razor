@@ -173,10 +173,11 @@ else
     protected override async Task OnInitializedAsync()
     {
         _lastRun = Runs.LastReport?.Id;
-        _all = await Store.ListAsync();
+        // Before the wait: a page left while the list loads is disposed first, and a later subscription would never be removed.
         Runs.Changed += OnRunsChanged;
         State.Changed += OnStateChanged;
         Nav.LocationChanged += OnLocationChanged;
+        _all = await Store.ListAsync();
     }
 
     protected override void OnParametersSet() => BuildForAddress();

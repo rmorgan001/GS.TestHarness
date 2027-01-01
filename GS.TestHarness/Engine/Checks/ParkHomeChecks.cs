@@ -37,14 +37,26 @@ public sealed class ParkHomeChecks : ICheckGroup
     public async Task RunAsync(CheckContext ctx)
     {
         var c = ctx.Caps;
-        var wasParked = (await ctx.TryAsync(t => t.AtPark)).Value;
-        var wasTracking = (await ctx.TryAsync(t => t.Tracking)).Value;
+        // A read that failed says nothing about the state: the mount is then left as it ends, not "restored" to a guess.
+        var parkRead = await ctx.TryAsync(t => t.AtPark);
+        var wasParked = parkRead.Value;
+        var trackingRead = await ctx.TryAsync(t => t.Tracking);
+        var wasTracking = trackingRead.Value;
         try
         {
-            if (wasParked && c.CanUnpark)
+            if (wasParked)
             {
-                await ctx.TryAsync(t => t.Unpark(), ctx.SlewTimeout);
-                await ctx.WaitUntilAsync(t => !t.AtPark && !t.Slewing, ctx.SlewTimeout);
+                var unpark = c.CanUnpark ? await ctx.TryAsync(t => t.Unpark(), ctx.SlewTimeout) : null;
+                if (c.CanUnpark) await ctx.WaitUntilAsync(t => !t.AtPark && !t.Slewing, ctx.SlewTimeout);
+                // Still parked: FindHome and the slews below would only be refused, which is the right answer, not a fault.
+                if ((await ctx.TryAsync(t => t.AtPark)) is not { Ok: true, Value: false })
+                {
+                    ctx.Report("Prepare", c.CanUnpark ? "Unpark" : "AtPark", c.CanUnpark ? Outcome.Error : Outcome.Skipped,
+                        c.CanUnpark ? "The mount is parked and wouldn't unpark, so park and home weren't checked."
+                            : "The mount is parked and can't unpark, so park and home weren't checked.",
+                        actual: unpark is { Ok: false } ? unpark.ErrorText : null);
+                    return;
+                }
             }
             // Each section only if the run wants one of its members (a ConformU run wants only its problem members).
             if (ctx.Wants("AbortSlew", "AtHome", "AtPark", "FindHome", "Park")) await AbortParkAndHomeAsync(ctx);
@@ -56,8 +68,10 @@ public sealed class ParkHomeChecks : ICheckGroup
         {
             using var restoring = ctx.Restoring();
             await ctx.TryAsync(t => { if (t.Slewing) t.AbortSlew(); });
-            var parked = (await ctx.TryAsync(t => t.AtPark)).Value;
-            if (wasParked && !parked && c.CanPark)
+            var parkedNow = await ctx.TryAsync(t => t.AtPark);
+            var parked = parkedNow.Value;
+            if (!parkRead.Ok || !parkedNow.Ok) { }
+            else if (wasParked && !parked && c.CanPark)
             {
                 await ctx.TryAsync(t => t.Park(), ctx.SlewTimeout);
                 await ctx.WaitUntilAsync(t => t.AtPark, ctx.SlewTimeout);
@@ -66,7 +80,7 @@ public sealed class ParkHomeChecks : ICheckGroup
             {
                 await ctx.TryAsync(t => t.Unpark(), ctx.SlewTimeout);
             }
-            if (!wasParked && c.CanSetTracking) await ctx.TryAsync(t => t.Tracking = wasTracking);
+            if (parkRead.Ok && !wasParked && c.CanSetTracking && trackingRead.Ok) await ctx.TryAsync(t => t.Tracking = wasTracking);
         }
     }
 
@@ -91,6 +105,9 @@ public sealed class ParkHomeChecks : ICheckGroup
             if (!await ctx.WaitUntilAsync(t => t.Slewing, TimeSpan.FromSeconds(3), 100))
             {
                 ctx.Report(id, "AbortSlew", Outcome.Info, $"{member} finished too quickly to stop it, so AbortSlew during {member} wasn't checked.");
+                // Park has then parked the mount: unpark it, as below, so the next check starts from an unparked mount.
+                if ((await ctx.TryAsync(t => t.AtPark)).Value && c.CanUnpark) await ctx.TryAsync(t => t.Unpark(), ctx.SlewTimeout);
+                await ctx.WaitUntilAsync(t => !t.Slewing, ctx.SlewTimeout);
                 return;
             }
             var abort = await ctx.TryAsync(t => t.AbortSlew(), ctx.SlewTimeout);
